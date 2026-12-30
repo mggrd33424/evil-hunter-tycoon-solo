@@ -5,10 +5,17 @@ import {
   BOSS_ARENA,
   BUILDINGS,
   BUILDING_LIST,
+  DEMON_CASTLE_PORTAL,
+  ENTRANCE_GATE,
   HUNTING_ZONES,
   HUNTING_ZONE_LIST,
+  MAX_WAITING_QUEUE,
+  WAITING_SPAWN_INTERVAL_SEC,
   getServicePrice,
   getServiceRestoreAmount,
+  getWaitingSlotPos,
+  getZoneXpPenaltyMultiplier,
+  isZoneSpecialtyActive,
   isZoneUnlocked,
 } from '../data/world'
 import type {
@@ -78,11 +85,17 @@ export function spawnZoneMonster(
   const tpl = diff.zoneMonsters[baseIdx]
   const mat = diff.materials[Math.min(2, zone.index)]
 
-  const x = zone.x + 42 + Math.random() * (zone.w - 84)
-  const y = zone.y + 42 + Math.random() * (zone.h - 84)
+  let x = zone.x + 48 + Math.random() * (zone.w - 96)
+  let y = zone.y + 52 + Math.random() * (zone.h - 96)
+
+  // Keep Demon Castle Portal inside Zone 2 unobstructed
+  if (zoneId === 'zone_2' && Math.hypot(x - DEMON_CASTLE_PORTAL.x, y - DEMON_CASTLE_PORTAL.y) < 76) {
+    x = x < DEMON_CASTLE_PORTAL.x ? DEMON_CASTLE_PORTAL.x - 90 : DEMON_CASTLE_PORTAL.x + 90
+  }
 
   const isZone4 = zoneId === 'zone_4'
   const isZone5 = zoneId === 'zone_5'
+  const specialtyOn = isZoneSpecialtyActive(difficultyIndex)
 
   const zoneHpMult = isZone5 ? 2.4 : isZone4 ? 1.55 : 1.0
   const zoneAtkMult = isZone5 ? 2.1 : isZone4 ? 1.45 : 1.0
@@ -91,6 +104,8 @@ export function spawnZoneMonster(
   const maxHp = Math.round(95 * diff.monsterScale * tpl.hpMult * zoneHpMult)
   const atk = Math.round(13 * diff.monsterScale * tpl.atkMult * zoneAtkMult)
   const def = Math.round(4 * diff.monsterScale * tpl.defMult * zoneDefMult)
+  const effXpMult = specialtyOn ? zone.xpMult : 1.0
+  const effGoldMult = specialtyOn ? zone.goldMult : 1.0
 
   return {
     id: nextUid('mob'),
@@ -109,8 +124,8 @@ export function spawnZoneMonster(
     def,
     atkSpd: tpl.atkSpd,
     attackCooldown: 0.6 + Math.random() * 0.6,
-    xpReward: Math.round((24 + zone.index * 13) * diff.xpScale * zone.xpMult),
-    goldReward: Math.round((10 + zone.index * 6) * diff.goldScale * zone.goldMult),
+    xpReward: Math.round((24 + zone.index * 13) * diff.xpScale * effXpMult),
+    goldReward: Math.round((10 + zone.index * 6) * diff.goldScale * effGoldMult),
     dropMaterialId: mat.id,
     spriteType: isZone5 ? 'golem' : isZone4 ? 'demon' : tpl.spriteType,
     color: isZone5 ? '#d97706' : isZone4 ? '#0284c7' : tpl.color,
@@ -182,8 +197,8 @@ export function createInitialGameState(): GameState {
     const h = createHunter('advanced', { forcedClass: cls, usedNames })
     usedNames.add(h.name)
     h.assignedZone = starterZones[i]
-    h.x = 980 + i * 52
-    h.y = 650 + (i % 2) * 38
+    h.x = 995 + i * 75
+    h.y = 315 + (i % 2) * 34
     return h
   })
 
@@ -191,6 +206,8 @@ export function createInitialGameState(): GameState {
   usedNames.add(waiting1.name)
   const waiting2 = createHunter('advanced', { forcedClass: 'sorcerer', usedNames })
   usedNames.add(waiting2.name)
+  const slot0 = getWaitingSlotPos(0)
+  const slot1 = getWaitingSlotPos(1)
 
   const monsters: MonsterEntity[] = []
   for (const z of HUNTING_ZONE_LIST) {
@@ -201,7 +218,7 @@ export function createInitialGameState(): GameState {
   }
 
   return {
-    version: 3,
+    version: 4,
     townName: '새벽의 헌터 마을',
     difficultyIndex: 0,
     highestDifficultyUnlocked: 0,
@@ -307,9 +324,35 @@ export function createInitialGameState(): GameState {
     buildings,
     hunters,
     waitingHunters: [
-      { id: nextUid('wait'), hunter: waiting1, arrivedAt: 0, expiresAt: 180 },
-      { id: nextUid('wait'), hunter: waiting2, arrivedAt: 0, expiresAt: 220 },
+      {
+        id: nextUid('wait'),
+        hunter: waiting1,
+        arrivedAt: 0,
+        expiresAt: 180,
+        x: slot0.x,
+        y: slot0.y,
+        targetX: slot0.x,
+        targetY: slot0.y,
+        status: 'waiting',
+        animPhase: 0,
+        facing: 'right',
+      },
+      {
+        id: nextUid('wait'),
+        hunter: waiting2,
+        arrivedAt: 0,
+        expiresAt: 220,
+        x: 170,
+        y: slot1.y,
+        targetX: slot1.x,
+        targetY: slot1.y,
+        status: 'walking_in',
+        animPhase: 0,
+        facing: 'right',
+      },
     ],
+    waitingNextSpawnSec: WAITING_SPAWN_INTERVAL_SEC,
+    autoRejectBelowRank: 'none',
     monsters,
     equipmentInventory: [],
     projectiles: [],
@@ -542,7 +585,20 @@ function handleMonsterDeath(
   state.townGold += townBounty
   state.stats.totalGoldEarned += townBounty
 
-  awardHunterXp(killer, monster.xpReward, state, events)
+  const xpPenalty = monster.isBoss
+    ? 1.0
+    : getZoneXpPenaltyMultiplier(killer.level, monster.zoneId as HuntingZoneId, state.difficultyIndex)
+  awardHunterXp(killer, Math.max(1, Math.round(monster.xpReward * xpPenalty)), state, events)
+  if (xpPenalty < 1.0 && Math.random() < 0.25) {
+    pushFloatText(
+      state,
+      killer.x,
+      killer.y - 22,
+      `레벨초과 EXP ${Math.round(xpPenalty * 100)}%`,
+      '#94a3b8',
+      0.82
+    )
+  }
 
   const dayEv = getTodayEvent(state.dayCount)
   const libDrop = (state.townBuffs?.libraryDrop ?? 0) * 0.03
@@ -562,9 +618,10 @@ function handleMonsterDeath(
 
   if (!monster.isBoss) {
     const zoneDef = HUNTING_ZONES[monster.zoneId as HuntingZoneId]
+    const specialtyOn = isZoneSpecialtyActive(state.difficultyIndex)
 
-    // Horn fragments (heavily concentrated in Zone 3 파멸의 땅)
-    const hornChance = 0.12 * (zoneDef?.hornDropMult ?? 1)
+    // Horn fragments (Torment+ concentrates heavily in Zone 3 파멸의 땅)
+    const hornChance = 0.12 * (specialtyOn ? (zoneDef?.hornDropMult ?? 1) : 1.0)
     if (Math.random() < hornChance) {
       state.bossHornFragments += 1
       if (state.bossHornFragments >= 10) {
@@ -574,8 +631,8 @@ function handleMonsterDeath(
       }
     }
 
-    // Enhancement Stones (2x rate in Zone 2 망자의 땅)
-    const stoneChance = 0.085 * (zoneDef?.stoneDropMult ?? 1)
+    // Enhancement Stones (Torment+ gives 2x rate in Zone 2 망자의 땅)
+    const stoneChance = 0.085 * (specialtyOn ? (zoneDef?.stoneDropMult ?? 1) : 1.0)
     if (Math.random() < stoneChance) {
       state.enhanceStones += 1
       pushFloatText(state, monster.x, monster.y - 6, '+강화석', '#38bdf8', 0.9)
@@ -741,7 +798,6 @@ function dealHunterDamage(
   }
 }
 
-let waitingSpawnAccum = 0
 let autoEquipAccum = 0
 
 export function tickSimulation(state: GameState, rawDt: number, events?: SimEvents) {
@@ -775,27 +831,97 @@ export function tickSimulation(state: GameState, rawDt: number, events?: SimEven
     )
   }
 
-  // Periodic wandering hunter arrival at Waiting Gate
-  waitingSpawnAccum += dt
-  if (waitingSpawnAccum >= 22) {
-    waitingSpawnAccum = 0
-    if (state.waitingHunters.length < 4) {
-      const used = new Set(state.hunters.map((h) => h.name))
+  // Periodic wandering hunter arrival & walking animation at Town Entrance Gate
+  const activeWaiting = state.waitingHunters.filter((w) => w.status !== 'walking_out')
+  if (activeWaiting.length < MAX_WAITING_QUEUE) {
+    state.waitingNextSpawnSec = Math.max(0, (state.waitingNextSpawnSec ?? WAITING_SPAWN_INTERVAL_SEC) - dt)
+    if (state.waitingNextSpawnSec <= 0) {
+      state.waitingNextSpawnSec = WAITING_SPAWN_INTERVAL_SEC
+      const used = new Set([
+        ...state.hunters.map((h) => h.name),
+        ...state.waitingHunters.map((w) => w.hunter.name),
+      ])
       const rollType =
         Math.random() < 0.08
           ? 'arcane'
-          : Math.random() < 0.35
+          : Math.random() < 0.36
             ? 'advanced'
             : 'normal'
       const newcomer = createHunter(rollType, { usedNames: used })
+      const slot = getWaitingSlotPos(activeWaiting.length)
       state.waitingHunters.push({
         id: nextUid('wait'),
         hunter: newcomer,
         arrivedAt: state.stats.playTimeSeconds,
-        expiresAt: state.stats.playTimeSeconds + 240,
+        expiresAt: state.stats.playTimeSeconds + 300,
+        x: ENTRANCE_GATE.spawnX,
+        y: ENTRANCE_GATE.spawnY,
+        targetX: slot.x,
+        targetY: slot.y,
+        status: 'walking_in',
+        animPhase: 0,
+        facing: 'right',
       })
     }
   }
+
+  // Re-index queue slots cleanly & animate walking_in / walking_out
+  const RANK_ORDER: Record<string, number> = {
+    normal: 0,
+    rare: 1,
+    superior: 2,
+    heroic: 3,
+    legendary: 4,
+    ultimate: 5,
+  }
+  const minFilterRank =
+    state.autoRejectBelowRank && state.autoRejectBelowRank !== 'none'
+      ? (RANK_ORDER[state.autoRejectBelowRank] ?? 0)
+      : -1
+
+  let slotIdx = 0
+  for (const w of state.waitingHunters) {
+    if (w.status !== 'walking_out') {
+      const slot = getWaitingSlotPos(Math.min(MAX_WAITING_QUEUE - 1, slotIdx))
+      w.targetX = slot.x
+      w.targetY = slot.y
+      slotIdx += 1
+    }
+    if (w.status === 'walking_in') {
+      w.animPhase += dt * 9
+      const arrived = moveToward(w, w.targetX, w.targetY, 72, dt)
+      if (arrived) {
+        w.facing = 'right'
+        if (minFilterRank >= 0 && (RANK_ORDER[w.hunter.rank] ?? 0) < minFilterRank) {
+          w.status = 'walking_out'
+          w.targetX = ENTRANCE_GATE.spawnX - 25
+          w.targetY = ENTRANCE_GATE.spawnY + 12
+          pushFloatText(state, w.x, w.y - 18, '자동 거절', '#94a3b8', 0.85)
+        } else {
+          w.status = 'waiting'
+          if (w.hunter.rank === 'legendary') {
+            pushFloatText(state, w.x, w.y - 24, '★ 레전더리 헌터 방문! ★', '#fde047', 1.25)
+          }
+        }
+      }
+    } else if (w.status === 'waiting') {
+      w.animPhase += dt * 2.2
+      // Smoothly slide forward if someone in front got recruited/rejected
+      if (dist(w.x, w.y, w.targetX, w.targetY) > 4) {
+        w.animPhase += dt * 7
+        moveToward(w, w.targetX, w.targetY, 68, dt)
+      } else {
+        w.facing = 'right'
+      }
+    } else if (w.status === 'walking_out') {
+      w.animPhase += dt * 10
+      w.facing = 'left'
+      moveToward(w, w.targetX, w.targetY, 92, dt)
+    }
+  }
+  state.waitingHunters = state.waitingHunters.filter(
+    (w) => !(w.status === 'walking_out' && w.x <= ENTRANCE_GATE.spawnX - 10)
+  )
 
   // Auto-equip check every 2.5 sim seconds
   if (state.autoEquipBetter) {

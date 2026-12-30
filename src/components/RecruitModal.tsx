@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { Gem, ScrollText, Sparkles, UserPlus, X } from 'lucide-react'
+import { Gem, MapPin, ScrollText, Sparkles, UserPlus, X } from 'lucide-react'
 import {
   HUNTER_CLASSES,
   HUNTER_RANK_META,
@@ -7,7 +7,7 @@ import {
   STAT_GRADE_META,
   TRAIT_MAP,
 } from '../data/hunters'
-import { getMaxHunterCapacity } from '../data/world'
+import { ENTRANCE_GATE, MAX_WAITING_QUEUE, getMaxHunterCapacity } from '../data/world'
 import type { GameState, ScrollType } from '../types/game'
 
 interface RecruitModalProps {
@@ -16,10 +16,18 @@ interface RecruitModalProps {
   onDismiss: (waitingId: string) => void
   onSummon: (scrollType: ScrollType, count: number) => void
   onBuyScroll: (scrollType: ScrollType, qty: number) => void
+  onSetAutoReject: (rank: 'none' | 'rare' | 'superior' | 'heroic') => void
+  onFocusCamera: (x: number, y: number) => void
   onClose: () => void
 }
 
 const SCROLL_ORDER: ScrollType[] = ['normal', 'advanced', 'arcane', 'legendary']
+const AUTO_REJECT_OPTIONS: { id: 'none' | 'rare' | 'superior' | 'heroic'; label: string }[] = [
+  { id: 'none', label: '수동 (끄기)' },
+  { id: 'rare', label: '레어 미만 자동거절' },
+  { id: 'superior', label: '슈페리어 미만 자동거절' },
+  { id: 'heroic', label: '히로익 미만 자동거절' },
+]
 
 export const RecruitModal: React.FC<RecruitModalProps> = ({
   state,
@@ -27,10 +35,14 @@ export const RecruitModal: React.FC<RecruitModalProps> = ({
   onDismiss,
   onSummon,
   onBuyScroll,
+  onSetAutoReject,
+  onFocusCamera,
   onClose,
 }) => {
   const [tab, setTab] = useState<'waiting' | 'summon'>('waiting')
   const maxCap = getMaxHunterCapacity(state.buildings.town_hall.level)
+  const activeWaiting = state.waitingHunters.filter((w) => w.status !== 'walking_out')
+  const nextArrivalSec = Math.ceil(state.waitingNextSpawnSec ?? 0)
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -38,7 +50,7 @@ export const RecruitModal: React.FC<RecruitModalProps> = ({
         <div className="modal-header">
           <div className="modal-title">
             <UserPlus size={18} />
-            <span>헌터 대기소 & 초대장 소환</span>
+            <span>마을 입구 방문 대기소 & 초대장 소환</span>
           </div>
           <div className="row">
             <span className="res-chip">
@@ -59,7 +71,7 @@ export const RecruitModal: React.FC<RecruitModalProps> = ({
               className={`tab-btn ${tab === 'waiting' ? 'active' : ''}`}
               onClick={() => setTab('waiting')}
             >
-              마을 대기소 ({state.waitingHunters.length}명)
+              🚪 마을 입구 대기열 ({activeWaiting.length}/{MAX_WAITING_QUEUE})
             </button>
             <button
               className={`tab-btn ${tab === 'summon' ? 'active' : ''}`}
@@ -71,13 +83,56 @@ export const RecruitModal: React.FC<RecruitModalProps> = ({
 
           {tab === 'waiting' && (
             <div className="col" style={{ gap: 10 }}>
-              {state.waitingHunters.length === 0 ? (
+              {/* Town Entrance Status & Optional Auto-Reject Filter */}
+              <div className="card col" style={{ gap: 8 }}>
+                <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
+                  <div>
+                    <strong style={{ color: '#fef08a', fontSize: 13 }}>
+                      🚪 마을 서쪽 입구 방문 현황 ({activeWaiting.length}/{MAX_WAITING_QUEUE}명)
+                    </strong>
+                    <div className="muted" style={{ fontSize: 11 }}>
+                      {activeWaiting.length >= MAX_WAITING_QUEUE
+                        ? '대기열이 가득 찼습니다. 영입 또는 거절로 자리를 비워야 다음 헌터가 도착합니다.'
+                        : `일정 시간마다 새 헌터가 입구 길을 따라 걸어옵니다 · 다음 방문까지 ${nextArrivalSec}초`}
+                    </div>
+                  </div>
+                  <button
+                    className="btn btn-sm"
+                    onClick={() => {
+                      onFocusCamera(ENTRANCE_GATE.gateX - 60, ENTRANCE_GATE.gateY)
+                      onClose()
+                    }}
+                  >
+                    <MapPin size={12} /> 마을 입구 보기
+                  </button>
+                </div>
+
+                <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
+                  <span className="muted" style={{ fontSize: 11 }}>
+                    편의 필터:
+                  </span>
+                  {AUTO_REJECT_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      className={`btn btn-sm ${
+                        (state.autoRejectBelowRank ?? 'none') === opt.id ? 'btn-gold' : ''
+                      }`}
+                      style={{ fontSize: 10, padding: '3px 8px' }}
+                      onClick={() => onSetAutoReject(opt.id)}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {activeWaiting.length === 0 ? (
                 <div className="card muted" style={{ textAlign: 'center', padding: 32 }}>
-                  대기 중인 헌터가 없습니다. 잠시 기다리거나 [초대장 소환]으로 즉시 영입하세요!
+                  현재 입구에 대기 중인 헌터가 없습니다. ({nextArrivalSec}초 후 다음 헌터 방문 · 또는 [초대장 소환]으로 즉시 호출!)
                 </div>
               ) : (
                 <div className="grid-2">
-                  {state.waitingHunters.map((w) => {
+                  {activeWaiting.map((w) => {
                     const h = w.hunter
                     const rm = HUNTER_RANK_META[h.rank]
                     const cd = HUNTER_CLASSES[h.hunterClass]
@@ -97,8 +152,8 @@ export const RecruitModal: React.FC<RecruitModalProps> = ({
                               {cd.name}
                             </span>
                           </div>
-                          <span style={{ fontSize: 11, color: '#fde68a' }}>
-                            성격: {trait?.name}
+                          <span style={{ fontSize: 10, color: w.status === 'walking_in' ? '#38bdf8' : '#fde68a' }}>
+                            {w.status === 'walking_in' ? '입구로 이동 중' : `성격: ${trait?.name}`}
                           </span>
                         </div>
 

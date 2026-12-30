@@ -216,11 +216,20 @@ export interface Hunter {
   skinColor: string
 }
 
+export type WaitingHunterStatus = 'walking_in' | 'waiting' | 'walking_out'
+
 export interface WaitingHunter {
   id: string
   hunter: Hunter
   arrivedAt: number
   expiresAt: number
+  x: number
+  y: number
+  targetX: number
+  targetY: number
+  status: WaitingHunterStatus
+  animPhase: number
+  facing: 'left' | 'right'
 }
 
 export interface BuildingState {
@@ -553,6 +562,8 @@ export interface GameState {
   buildings: Record<BuildingId, BuildingState>
   hunters: Hunter[]
   waitingHunters: WaitingHunter[]
+  waitingNextSpawnSec: number
+  autoRejectBelowRank: 'none' | 'rare' | 'superior' | 'heroic'
   monsters: MonsterEntity[]
   equipmentInventory: EquipmentItem[]
 

@@ -13,9 +13,11 @@ import {
 } from '../data/hunters'
 import {
   BUILDINGS,
+  ENTRANCE_GATE,
   HUNTING_ZONE_LIST,
   getBuildingUpgradeCost,
   getMaxHunterCapacity,
+  getWaitingSlotPos,
   isZoneUnlocked,
 } from '../data/world'
 import type {
@@ -88,23 +90,45 @@ export function recruitWaitingHunter(state: GameState, waitingId: string): Actio
   if (state.hunters.length >= maxCap) {
     return { ok: false, message: `헌터 정원이 가득 찼습니다 (${maxCap}명). 타운홀을 업그레이드하세요.` }
   }
-  const idx = state.waitingHunters.findIndex((w) => w.id === waitingId)
+  const idx = state.waitingHunters.findIndex((w) => w.id === waitingId && w.status !== 'walking_out')
   if (idx === -1) return { ok: false, message: '대기 중인 헌터를 찾을 수 없습니다.' }
 
   const [waiting] = state.waitingHunters.splice(idx, 1)
   const hunter = waiting.hunter
-  hunter.x = BUILDINGS.town_hall.doorX + (Math.random() - 0.5) * 70
-  hunter.y = BUILDINGS.town_hall.doorY + 45
+  // Step right through the Town Entrance Gate into the town!
+  hunter.x = ENTRANCE_GATE.enterTownX + (Math.random() - 0.5) * 20
+  hunter.y = ENTRANCE_GATE.enterTownY + (Math.random() - 0.5) * 24
+  hunter.facing = 'right'
   hunter.aiState = 'idle_town'
   state.hunters.push(hunter)
   state.stats.huntersRecruited += 1
-  pushFloatText(state, hunter.x, hunter.y, `${hunter.name} 영입!`, '#4ade80', 1.2)
+  pushFloatText(state, hunter.x, hunter.y - 12, `${hunter.name} 마을 입성!`, '#4ade80', 1.2)
   return { ok: true, message: `${hunter.name} (${HUNTER_CLASSES[hunter.hunterClass].name}) 영입 완료!` }
 }
 
 export function dismissWaitingHunter(state: GameState, waitingId: string): ActionResult {
-  state.waitingHunters = state.waitingHunters.filter((w) => w.id !== waitingId)
-  return { ok: true, message: '대기 헌터를 돌려보냈습니다.' }
+  const target = state.waitingHunters.find((w) => w.id === waitingId)
+  if (!target) return { ok: false, message: '대기 중인 헌터를 찾을 수 없습니다.' }
+  target.status = 'walking_out'
+  target.targetX = ENTRANCE_GATE.spawnX - 25
+  target.targetY = ENTRANCE_GATE.spawnY + 12
+  target.facing = 'left'
+  pushFloatText(state, target.x, target.y - 14, '거절됨', '#f87171', 0.9)
+  return { ok: true, message: `${target.hunter.name}을(를) 마을 입구에서 돌려보냈습니다.` }
+}
+
+export function setAutoRejectRankAction(
+  state: GameState,
+  rank: 'none' | 'rare' | 'superior' | 'heroic'
+): ActionResult {
+  state.autoRejectBelowRank = rank
+  const labels: Record<typeof rank, string> = {
+    none: '자동 거절 끄기 (수동)',
+    rare: '레어 미만 자동 거절',
+    superior: '슈페리어 미만 자동 거절',
+    heroic: '히로익 미만 자동 거절',
+  }
+  return { ok: true, message: `방문 헌터 필터: ${labels[rank]}` }
 }
 
 export function buyScrollWithGems(
@@ -140,11 +164,19 @@ export function summonWithScroll(
     const h = createHunter(scrollType, { usedNames })
     usedNames.add(h.name)
     summoned.push(h)
+    const slot = getWaitingSlotPos(Math.min(4, i))
     state.waitingHunters.unshift({
       id: nextUid('wait'),
       hunter: h,
       arrivedAt: state.stats.playTimeSeconds,
       expiresAt: state.stats.playTimeSeconds + 600,
+      x: Math.max(ENTRANCE_GATE.spawnX, 175 - i * 28),
+      y: ENTRANCE_GATE.spawnY,
+      targetX: slot.x,
+      targetY: slot.y,
+      status: 'walking_in',
+      animPhase: 0,
+      facing: 'right',
     })
   }
   if (state.waitingHunters.length > 12) {
@@ -915,35 +947,59 @@ export function sandboxAction(
     case 'legendary_hunter': {
       const usedNames = new Set(state.hunters.map((h) => h.name))
       const leg = createHunter('legendary', { forceLegendary: true, usedNames })
+      const slot = getWaitingSlotPos(0)
       state.waitingHunters.unshift({
         id: nextUid('wait'),
         hunter: leg,
         arrivedAt: state.stats.playTimeSeconds,
         expiresAt: state.stats.playTimeSeconds + 999,
+        x: 210,
+        y: ENTRANCE_GATE.spawnY,
+        targetX: slot.x,
+        targetY: slot.y,
+        status: 'walking_in',
+        animPhase: 0,
+        facing: 'right',
       })
-      return { ok: true, message: `올보라 레전더리 헌터 [${leg.name}]이(가) 대기소에 도착했습니다!` }
+      return { ok: true, message: `올보라 레전더리 헌터 [${leg.name}]이(가) 마을 입구로 걸어오고 있습니다!` }
     }
     case 'spawn_gunner': {
       const usedNames = new Set(state.hunters.map((h) => h.name))
       const leg = createHunter('legendary', { forcedClass: 'gunner', forceLegendary: true, usedNames })
+      const slot = getWaitingSlotPos(0)
       state.waitingHunters.unshift({
         id: nextUid('wait'),
         hunter: leg,
         arrivedAt: state.stats.playTimeSeconds,
         expiresAt: state.stats.playTimeSeconds + 999,
+        x: 210,
+        y: ENTRANCE_GATE.spawnY,
+        targetX: slot.x,
+        targetY: slot.y,
+        status: 'walking_in',
+        animPhase: 0,
+        facing: 'right',
       })
-      return { ok: true, message: `올보라 레전더리 거너 [${leg.name}]이(가) 대기소에 도착했습니다!` }
+      return { ok: true, message: `올보라 레전더리 거너 [${leg.name}]이(가) 마을 입구로 걸어오고 있습니다!` }
     }
     case 'spawn_dark_knight': {
       const usedNames = new Set(state.hunters.map((h) => h.name))
       const leg = createHunter('legendary', { forcedClass: 'dark_knight', forceLegendary: true, usedNames })
+      const slot = getWaitingSlotPos(0)
       state.waitingHunters.unshift({
         id: nextUid('wait'),
         hunter: leg,
         arrivedAt: state.stats.playTimeSeconds,
         expiresAt: state.stats.playTimeSeconds + 999,
+        x: 210,
+        y: ENTRANCE_GATE.spawnY,
+        targetX: slot.x,
+        targetY: slot.y,
+        status: 'walking_in',
+        animPhase: 0,
+        facing: 'right',
       })
-      return { ok: true, message: `올보라 레전더리 다크나이트 [${leg.name}]이(가) 대기소에 도착했습니다!` }
+      return { ok: true, message: `올보라 레전더리 다크나이트 [${leg.name}]이(가) 마을 입구로 걸어오고 있습니다!` }
     }
     case 'heal_all':
       for (const h of state.hunters) {

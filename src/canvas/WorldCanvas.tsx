@@ -5,14 +5,18 @@ import {
   BOSS_ARENA,
   BUILDINGS,
   BUILDING_LIST,
+  DEMON_CASTLE_PORTAL,
+  ENTRANCE_GATE,
   HUNTING_ZONE_LIST,
+  MAX_WAITING_QUEUE,
+  SOUTH_GATE_POS,
   TOWN_BOUNDS,
-  WAITING_GATE_POS,
   WORLD_HEIGHT,
   WORLD_WIDTH,
+  isZoneSpecialtyActive,
   isZoneUnlocked,
 } from '../data/world'
-import type { BuildingId, GameState, Hunter, MonsterEntity } from '../types/game'
+import type { BuildingId, GameState, Hunter, MonsterEntity, WaitingHunter } from '../types/game'
 
 interface WorldCanvasProps {
   stateRef: React.MutableRefObject<GameState>
@@ -21,6 +25,8 @@ interface WorldCanvasProps {
   onSelectBuilding: (id: BuildingId) => void
   onSelectHunter: (id: string) => void
   onClickWaitingGate: () => void
+  onClickDemonCastlePortal: () => void
+  onClickBossArena: () => void
 }
 
 interface TreeProp {
@@ -37,27 +43,37 @@ const WORLD_PROPS: TreeProp[] = (() => {
     seed = (seed * 16807) % 2147483647
     return (seed - 1) / 2147483646
   }
-  for (let i = 0; i < 150; i++) {
+  for (let i = 0; i < 180; i++) {
     const x = 40 + rand() * (WORLD_WIDTH - 80)
     const y = 40 + rand() * (WORLD_HEIGHT - 80)
+    // Keep Town clear
     if (
       x > TOWN_BOUNDS.x - 45 &&
       x < TOWN_BOUNDS.x + TOWN_BOUNDS.w + 45 &&
       y > TOWN_BOUNDS.y - 45 &&
-      y < TOWN_BOUNDS.y + TOWN_BOUNDS.h + 115
+      y < TOWN_BOUNDS.y + TOWN_BOUNDS.h + 50
     ) {
       continue
     }
+    // Keep West Entrance road clear
+    if (x < TOWN_BOUNDS.x + 10 && y > ENTRANCE_GATE.roadY - 75 && y < ENTRANCE_GATE.roadY + 75) {
+      continue
+    }
+    // Keep South Expedition road clear
+    if (Math.abs(x - SOUTH_GATE_POS.x) < 60 && y > TOWN_BOUNDS.y + TOWN_BOUNDS.h - 20 && y < 1640) {
+      continue
+    }
+    // Keep Boss Arena clear
     if (
-      x > BOSS_ARENA.x - 20 &&
-      x < BOSS_ARENA.x + BOSS_ARENA.w + 20 &&
-      y > BOSS_ARENA.y - 35 &&
+      x > BOSS_ARENA.x - 30 &&
+      x < BOSS_ARENA.x + BOSS_ARENA.w + 30 &&
+      y > BOSS_ARENA.y - 40 &&
       y < BOSS_ARENA.y + BOSS_ARENA.h + 30
     ) {
       continue
     }
     const inZoneCenter = HUNTING_ZONE_LIST.some(
-      (z) => x > z.x - 10 && x < z.x + z.w + 10 && y > z.y - 10 && y < z.y + z.h + 10
+      (z) => x > z.x - 16 && x < z.x + z.w + 16 && y > z.y - 16 && y < z.y + z.h + 16
     )
     if (inZoneCenter) continue
 
@@ -465,6 +481,73 @@ function drawPixelMonster(ctx: CanvasRenderingContext2D, m: MonsterEntity) {
   }
 }
 
+function drawVisitingHunter(
+  ctx: CanvasRenderingContext2D,
+  w: WaitingHunter,
+  timeSec: number
+) {
+  const h = w.hunter
+  const cls = HUNTER_CLASSES[h.hunterClass] ?? HUNTER_CLASSES.berserker
+  const rankMeta = HUNTER_RANK_META[h.rank]
+  const isMoving = w.status !== 'waiting'
+  const bob = isMoving ? Math.abs(Math.sin(w.animPhase)) * 3.5 : Math.sin(w.animPhase) * 1.1
+  const x = Math.round(w.x)
+  const y = Math.round(w.y)
+  const dir = w.facing === 'right' ? 1 : -1
+
+  // Legendary golden glow under visiting hunter
+  if (h.rank === 'legendary' || h.rank === 'ultimate') {
+    const pulse = 0.65 + Math.sin(timeSec * 5) * 0.3
+    ctx.strokeStyle = `rgba(250, 204, 21, ${pulse})`
+    ctx.lineWidth = 2.5
+    ctx.beginPath()
+    ctx.ellipse(x, y + 5, 16, 7, 0, 0, Math.PI * 2)
+    ctx.stroke()
+  }
+
+  // Shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.38)'
+  ctx.beginPath()
+  ctx.ellipse(x, y + 5, 10, 4.5, 0, 0, Math.PI * 2)
+  ctx.fill()
+
+  const legSwing = isMoving ? Math.sin(w.animPhase * 1.5) * 3.5 : 0
+  pxRect(ctx, x - 5, y - 3 + legSwing * 0.5, 4, 7, '#292524')
+  pxRect(ctx, x + 1, y - 3 - legSwing * 0.5, 4, 7, '#1c1917')
+
+  // Body & cape
+  pxRect(ctx, x - 6, y - 16 - bob, 12, 14, cls.color)
+  pxRect(ctx, x - 4, y - 14 - bob, 8, 9, cls.accentColor)
+
+  // Head & hair
+  pxRect(ctx, x - 5, y - 25 - bob, 10, 9, h.skinColor)
+  pxRect(ctx, x - 6, y - 28 - bob, 12, 5, h.hairColor)
+  pxRect(ctx, x - 5, y - 26 - bob, 10, 2, rankMeta.color)
+  // Eyes facing walk direction
+  pxRect(ctx, x + (dir > 0 ? 1 : -3), y - 22 - bob, 2, 2, '#1c1917')
+
+  // Floating '!' rank speech bubble when waiting at entrance
+  if (w.status === 'waiting') {
+    const floatY = Math.sin(timeSec * 4 + x * 0.1) * 2
+    const bx = x - 14
+    const by = y - 50 - bob + floatY
+    pxRect(ctx, bx, by, 28, 16, 'rgba(18, 14, 11, 0.92)')
+    ctx.strokeStyle = rankMeta.color
+    ctx.lineWidth = 1.5
+    ctx.strokeRect(bx + 0.5, by + 0.5, 27, 15)
+    ctx.fillStyle = rankMeta.color
+    ctx.font = 'bold 10px "Noto Sans KR", sans-serif'
+    ctx.textAlign = 'center'
+    ctx.fillText(h.rank === 'legendary' ? '★!' : '!', x, by + 12)
+  }
+
+  // Name/class tiny tag underneath
+  ctx.fillStyle = rankMeta.color
+  ctx.font = 'bold 9px "Noto Sans KR", sans-serif'
+  ctx.textAlign = 'center'
+  ctx.fillText(rankMeta.label, x, y + 16)
+}
+
 export const WorldCanvas: React.FC<WorldCanvasProps> = ({
   stateRef,
   selectedHunterId,
@@ -472,9 +555,12 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
   onSelectBuilding,
   onSelectHunter,
   onClickWaitingGate,
+  onClickDemonCastlePortal,
+  onClickBossArena,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
-  const cameraRef = useRef({ x: 1060, y: 745, zoom: 0.82 })
+  // Frame Top Town + West Entrance Gate + Boss Arena + upper Hunting Zones on launch!
+  const cameraRef = useRef({ x: 1090, y: 545, zoom: 0.72 })
   const dragRef = useRef({
     dragging: false,
     moved: false,
@@ -564,17 +650,33 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         }
       }
 
-      // 2. Dirt roads connecting Town to all 5 Zones & Boss Arena
-      ctx.fillStyle = '#6b533b'
-      ctx.fillRect(420, 680, 1740, 48) // East-West highway all the way to Zone 5!
-      ctx.fillRect(1034, 240, 52, 920) // North-South main road
-      ctx.fillRect(420, 940, 160, 42) // SW branch to Zone 3
-      ctx.fillRect(500, 710, 42, 260)
-      ctx.fillRect(1560, 940, 120, 42) // SE branch to Zone 4
-      ctx.fillRect(1580, 710, 42, 260)
+      // 2. Cobblestone West Entrance Road (where new hunters walk in!) & South Expedition Roads
+      // West Entrance Road into Town
+      pxRect(ctx, 0, ENTRANCE_GATE.roadY - 26, TOWN_BOUNDS.x + 20, 52, '#625444')
+      ctx.fillStyle = '#756654'
+      for (let rx = 12; rx < TOWN_BOUNDS.x - 8; rx += 28) {
+        ctx.fillRect(rx, ENTRANCE_GATE.roadY - 18, 18, 14)
+        ctx.fillRect(rx + 10, ENTRANCE_GATE.roadY + 4, 18, 14)
+      }
+      // Wooden road fence posts along entrance approach
+      for (let fx = 40; fx < TOWN_BOUNDS.x - 24; fx += 64) {
+        pxRect(ctx, fx, ENTRANCE_GATE.roadY - 34, 6, 10, '#5c3c24')
+        pxRect(ctx, fx, ENTRANCE_GATE.roadY + 26, 6, 10, '#5c3c24')
+      }
 
-      // 3. All 5 Hunting Zones (Zones 4 & 5 show locked seal before Torment!)
+      // South Expedition Main Road from Town South Gate down to all 5 Zones & Boss Arena
+      ctx.fillStyle = '#6b533b'
+      ctx.fillRect(SOUTH_GATE_POS.x - 26, SOUTH_GATE_POS.y - 10, 52, 860) // Main North-South road
+      ctx.fillRect(420, 902, 1140, 44) // Crossroad connecting Zone 1, South Gate, Boss Arena & Zone 3
+      ctx.fillRect(398, 902, 44, 170) // Branch down to Zone 1
+      ctx.fillRect(1768, 990, 44, 90) // Branch from Boss Arena down to Zone 3
+      ctx.fillRect(720, 1520, 800, 44) // Lower crossroad connecting Zone 4 & Zone 5
+      ctx.fillRect(700, 1520, 44, 100) // Down to Zone 4
+      ctx.fillRect(1498, 1520, 44, 100) // Down to Zone 5
+
+      // 3. All 5 Hunting Zones (Below Town!)
       const diff = DIFFICULTIES[state.difficultyIndex] ?? DIFFICULTIES[0]
+      const specialtyOn = isZoneSpecialtyActive(state.difficultyIndex)
       for (const z of HUNTING_ZONE_LIST) {
         const unlocked = isZoneUnlocked(z.id, state.difficultyIndex)
         pxRect(ctx, z.x, z.y, z.w, z.h, unlocked ? z.groundColor : '#1f1c1c')
@@ -584,52 +686,103 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         ctx.strokeRect(z.x, z.y, z.w, z.h)
         ctx.setLineDash([])
 
-        pxRect(ctx, z.x + 10, z.y + 10, z.w - 20, 26, 'rgba(15, 12, 10, 0.86)')
-        ctx.fillStyle = unlocked ? diff.color : '#a8a29e'
+        pxRect(ctx, z.x + 10, z.y + 10, z.w - 20, 28, 'rgba(15, 12, 10, 0.88)')
+        ctx.fillStyle = unlocked ? (specialtyOn ? '#fde047' : diff.color) : '#a8a29e'
         ctx.font = 'bold 12px "Noto Sans KR", sans-serif'
         ctx.textAlign = 'left'
-        ctx.fillText(
-          unlocked ? `${z.name} [${z.specialtyTag}]` : `🔒 ${z.name} (고행 해금)`,
-          z.x + 18,
-          z.y + 27
-        )
+        const bannerText = !unlocked
+          ? `🔒 ${z.name} (고행 해금 · 특화 활성)`
+          : specialtyOn
+            ? `${z.name} [특화: ${z.specialtyTag}]`
+            : `${z.name} [권장 ${z.levelGuide} · 초과 시 EXP 감소]`
+        ctx.fillText(bannerText, z.x + 18, z.y + 28)
 
         if (!unlocked) {
           ctx.fillStyle = '#a8a29e'
-          ctx.font = 'bold 13px "Noto Sans KR", sans-serif'
+          ctx.font = 'bold 14px "Noto Sans KR", sans-serif'
           ctx.textAlign = 'center'
           ctx.fillText('고행(Torment) 난이도 진입 시 개방', z.x + z.w / 2, z.y + z.h / 2)
           ctx.fillStyle = '#fde68a'
-          ctx.font = '11px "Noto Sans KR", sans-serif'
-          ctx.fillText(z.specialtyTag, z.x + z.w / 2, z.y + z.h / 2 + 20)
+          ctx.font = '12px "Noto Sans KR", sans-serif'
+          ctx.fillText(z.specialtyTag, z.x + z.w / 2, z.y + z.h / 2 + 22)
         }
       }
 
-      // 4. Boss Arena (North)
+      // 3B. Demon Castle Entrance Portal inside Zone 2 (망자의 땅) — clickable!
+      {
+        const px = DEMON_CASTLE_PORTAL.x
+        const py = DEMON_CASTLE_PORTAL.y
+        const pulse = 0.78 + Math.sin(timeSec * 3.6) * 0.22
+        const grad = ctx.createRadialGradient(px, py, 8, px, py, 64)
+        grad.addColorStop(0, `rgba(192, 132, 252, ${0.58 * pulse})`)
+        grad.addColorStop(0.55, `rgba(126, 34, 206, ${0.32 * pulse})`)
+        grad.addColorStop(1, 'rgba(88, 28, 135, 0)')
+        ctx.fillStyle = grad
+        ctx.beginPath()
+        ctx.arc(px, py, 64, 0, Math.PI * 2)
+        ctx.fill()
+
+        // Stone runic pedestal & twin obsidian pillars
+        pxRect(ctx, px - 38, py + 12, 76, 14, '#27272a')
+        pxRect(ctx, px - 34, py - 32, 12, 48, '#3f3f46')
+        pxRect(ctx, px + 22, py - 32, 12, 48, '#3f3f46')
+        pxRect(ctx, px - 36, py - 38, 72, 10, '#52525b')
+        pxRect(ctx, px - 31, py - 24, 6, 6, '#c084fc')
+        pxRect(ctx, px + 25, py - 24, 6, 6, '#c084fc')
+
+        // Spinning crimson-violet vortex core
+        ctx.fillStyle = '#3b0764'
+        ctx.beginPath()
+        ctx.ellipse(px, py - 4, 20, 24, 0, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.strokeStyle = '#e879f9'
+        ctx.lineWidth = 2.5
+        ctx.beginPath()
+        ctx.ellipse(px, py - 4, 15 * pulse, 19 * pulse, timeSec * 1.4, 0, Math.PI * 2)
+        ctx.stroke()
+        ctx.fillStyle = '#f5d0fe'
+        ctx.beginPath()
+        ctx.arc(px + Math.cos(timeSec * 3) * 4, py - 4 + Math.sin(timeSec * 3) * 5, 5, 0, Math.PI * 2)
+        ctx.fill()
+
+        // Nameplate
+        pxRect(ctx, px - 78, py + 30, 156, 20, 'rgba(24, 10, 38, 0.92)')
+        ctx.strokeStyle = '#c084fc'
+        ctx.lineWidth = 1.5
+        ctx.strokeRect(px - 78 + 0.5, py + 30 + 0.5, 155, 19)
+        ctx.fillStyle = '#f3e8ff'
+        ctx.font = 'bold 11px "Noto Sans KR", sans-serif'
+        ctx.textAlign = 'center'
+        ctx.fillText('🌀 마왕성 입구 포탈 (클릭)', px, py + 44)
+      }
+
+      // 4. Field Boss Arena (Between Town's south-east wall and Zone 3 파멸의 땅!)
       pxRect(ctx, BOSS_ARENA.x, BOSS_ARENA.y, BOSS_ARENA.w, BOSS_ARENA.h, '#311a1e')
-      ctx.strokeStyle = state.bossRaidActive ? '#ef4444' : '#7f1d1d'
+      ctx.strokeStyle = state.bossRaidActive ? '#ef4444' : '#991b1b'
       ctx.lineWidth = state.bossRaidActive ? 5 : 3
       ctx.strokeRect(BOSS_ARENA.x, BOSS_ARENA.y, BOSS_ARENA.w, BOSS_ARENA.h)
-      ctx.strokeStyle = state.bossRaidActive ? '#f97316' : '#57282c'
+      ctx.strokeStyle = state.bossRaidActive ? '#f97316' : '#7f1d1d'
       ctx.lineWidth = 2
       ctx.beginPath()
-      ctx.ellipse(BOSS_ARENA.spawnX, BOSS_ARENA.spawnY, 85, 42, 0, 0, Math.PI * 2)
+      ctx.ellipse(BOSS_ARENA.spawnX, BOSS_ARENA.spawnY, 90, 42, 0, 0, Math.PI * 2)
       ctx.stroke()
 
-      pxRect(ctx, BOSS_ARENA.spawnX - 150, BOSS_ARENA.y - 26, 300, 22, 'rgba(28, 12, 14, 0.9)')
-      ctx.strokeStyle = state.bossRaidActive ? '#f87171' : '#7f1d1d'
+      pxRect(ctx, BOSS_ARENA.spawnX - 165, BOSS_ARENA.y - 24, 330, 22, 'rgba(28, 12, 14, 0.94)')
+      ctx.strokeStyle = state.bossRaidActive ? '#f87171' : '#b91c1c'
       ctx.lineWidth = 1.5
-      ctx.strokeRect(BOSS_ARENA.spawnX - 150, BOSS_ARENA.y - 26, 300, 22)
+      ctx.strokeRect(BOSS_ARENA.spawnX - 165, BOSS_ARENA.y - 24, 330, 22)
       ctx.fillStyle = '#fca5a5'
       ctx.font = 'bold 12px "Noto Sans KR", sans-serif'
       ctx.textAlign = 'center'
       ctx.fillText(
-        state.bossRaidActive ? '🔥 필드 보스 레이드 진행 중! 🔥' : `마왕군 보스 제단 · ${diff.boss.name}`,
+        state.bossRaidActive
+          ? '🔥 필드 보스 레이드 진행 중! 🔥'
+          : `🔥 필드 보스 제단 · ${diff.boss.name} (클릭)`,
         BOSS_ARENA.spawnX,
-        BOSS_ARENA.y - 11
+        BOSS_ARENA.y - 9
       )
 
-      // 5. Town Plaza
+      // 5. Top Town Plaza
       pxRect(ctx, TOWN_BOUNDS.x, TOWN_BOUNDS.y, TOWN_BOUNDS.w, TOWN_BOUNDS.h, '#52473b')
       ctx.fillStyle = '#5e5245'
       for (let cx = TOWN_BOUNDS.x + 12; cx < TOWN_BOUNDS.x + TOWN_BOUNDS.w - 12; cx += 32) {
@@ -644,28 +797,56 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
       ctx.lineWidth = 3
       ctx.strokeRect(TOWN_BOUNDS.x, TOWN_BOUNDS.y, TOWN_BOUNDS.w, TOWN_BOUNDS.h)
 
-      // Waiting Gate
-      pxRect(ctx, WAITING_GATE_POS.x - 110, WAITING_GATE_POS.y - 26, 220, 62, '#493c31')
+      // Town Top Banner
+      pxRect(ctx, TOWN_BOUNDS.x + TOWN_BOUNDS.w / 2 - 115, TOWN_BOUNDS.y - 26, 230, 22, 'rgba(22, 16, 12, 0.92)')
       ctx.strokeStyle = '#d97706'
-      ctx.lineWidth = 2
-      ctx.strokeRect(WAITING_GATE_POS.x - 110, WAITING_GATE_POS.y - 26, 220, 62)
-      ctx.fillStyle = '#fde68a'
-      ctx.font = 'bold 11px "Noto Sans KR", sans-serif'
+      ctx.lineWidth = 1.5
+      ctx.strokeRect(TOWN_BOUNDS.x + TOWN_BOUNDS.w / 2 - 115, TOWN_BOUNDS.y - 26, 230, 22)
+      ctx.fillStyle = '#fef08a'
+      ctx.font = 'bold 12px "Noto Sans KR", sans-serif'
       ctx.textAlign = 'center'
-      ctx.fillText(
-        `헌터 대기소 (${state.waitingHunters.length}명 대기중 · 클릭하여 영입)`,
-        WAITING_GATE_POS.x,
-        WAITING_GATE_POS.y + 28
-      )
+      ctx.fillText(`🏰 ${state.townName} (최상단 안전구역)`, TOWN_BOUNDS.x + TOWN_BOUNDS.w / 2, TOWN_BOUNDS.y - 11)
 
-      state.waitingHunters.slice(0, 5).forEach((w, idx) => {
-        const wx = WAITING_GATE_POS.x - 68 + idx * 34
-        const wy = WAITING_GATE_POS.y + 4
-        const cls = HUNTER_CLASSES[w.hunter.hunterClass] ?? HUNTER_CLASSES.berserker
-        pxRect(ctx, wx - 5, wy - 12, 10, 12, cls.color)
-        pxRect(ctx, wx - 4, wy - 20, 8, 8, w.hunter.skinColor)
-        pxRect(ctx, wx - 5, wy - 22, 10, 3, HUNTER_RANK_META[w.hunter.rank].color)
-      })
+      // South Expedition Gate (cut into bottom Town wall)
+      pxRect(ctx, SOUTH_GATE_POS.x - 42, SOUTH_GATE_POS.y - 10, 84, 20, '#6b533b')
+      pxRect(ctx, SOUTH_GATE_POS.x - 54, SOUTH_GATE_POS.y - 18, 14, 34, '#78716c')
+      pxRect(ctx, SOUTH_GATE_POS.x + 40, SOUTH_GATE_POS.y - 18, 14, 34, '#78716c')
+      pxRect(ctx, SOUTH_GATE_POS.x - 58, SOUTH_GATE_POS.y + 18, 116, 18, 'rgba(20, 16, 12, 0.88)')
+      ctx.fillStyle = '#fde68a'
+      ctx.font = 'bold 10px "Noto Sans KR", sans-serif'
+      ctx.textAlign = 'center'
+      ctx.fillText('▼ 사냥터 출정 남문 ▼', SOUTH_GATE_POS.x, SOUTH_GATE_POS.y + 31)
+
+      // West Town Entrance Gate (Archway where visiting hunters arrive!)
+      pxRect(ctx, ENTRANCE_GATE.gateX - 10, ENTRANCE_GATE.gateY - 30, 20, 60, '#625444')
+      pxRect(ctx, ENTRANCE_GATE.gateX - 16, ENTRANCE_GATE.gateY - 46, 32, 18, '#78716c')
+      pxRect(ctx, ENTRANCE_GATE.gateX - 16, ENTRANCE_GATE.gateY + 28, 32, 18, '#78716c')
+      pxRect(ctx, ENTRANCE_GATE.gateX - 18, ENTRANCE_GATE.gateY - 52, 36, 8, '#a8a29e')
+      // Flickering entrance torches
+      const torchGlow = Math.sin(timeSec * 12) > 0 ? '#facc15' : '#f97316'
+      pxRect(ctx, ENTRANCE_GATE.gateX - 10, ENTRANCE_GATE.gateY - 44, 6, 8, torchGlow)
+      pxRect(ctx, ENTRANCE_GATE.gateX - 10, ENTRANCE_GATE.gateY + 34, 6, 8, torchGlow)
+
+      // Waiting lane signboard & live arrival countdown
+      const activeWaitCount = state.waitingHunters.filter((w) => w.status !== 'walking_out').length
+      const nextSec = Math.ceil(state.waitingNextSpawnSec ?? 0)
+      pxRect(ctx, 250, ENTRANCE_GATE.roadY - 76, 252, 38, 'rgba(24, 18, 13, 0.92)')
+      ctx.strokeStyle = activeWaitCount > 0 ? '#facc15' : '#a16207'
+      ctx.lineWidth = 2
+      ctx.strokeRect(250, ENTRANCE_GATE.roadY - 76, 252, 38)
+      ctx.fillStyle = '#fef08a'
+      ctx.font = 'bold 12px "Noto Sans KR", sans-serif'
+      ctx.textAlign = 'center'
+      ctx.fillText(`🚪 마을 입구 · 방문 헌터 (${activeWaitCount}/${MAX_WAITING_QUEUE})`, 376, ENTRANCE_GATE.roadY - 59)
+      ctx.fillStyle = activeWaitCount >= MAX_WAITING_QUEUE ? '#fb923c' : '#86efac'
+      ctx.font = '10px "Noto Sans KR", sans-serif'
+      ctx.fillText(
+        activeWaitCount >= MAX_WAITING_QUEUE
+          ? '대기열 가득 참! 클릭하여 영입/거절'
+          : `다음 헌터 도착까지 ${nextSec}초 · 클릭하여 영입`,
+        376,
+        ENTRANCE_GATE.roadY - 44
+      )
 
       for (const tree of WORLD_PROPS) drawPixelTree(ctx, tree)
 
@@ -678,6 +859,12 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
       }
 
       const renderables: { y: number; draw: () => void }[] = []
+      for (const w of state.waitingHunters) {
+        renderables.push({
+          y: w.y,
+          draw: () => drawVisitingHunter(ctx, w, timeSec),
+        })
+      }
       for (const m of state.monsters) {
         renderables.push({ y: m.y, draw: () => drawPixelMonster(ctx, m) })
       }
@@ -774,12 +961,12 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         ctx.fillRect(0, 0, vw, vh)
       }
 
-      // 13. Minimap showing Town + Boss Arena + all 5 Hunting Zones
-      const mmW = 180
-      const mmH = 108
+      // 13. Minimap showing Top Town + Entrance Gate + Boss Arena + Demon Castle Portal + 5 Zones
+      const mmW = 160
+      const mmH = 152
       const mmX = vw - mmW - 14
       const mmY = 74
-      ctx.fillStyle = 'rgba(18, 14, 11, 0.88)'
+      ctx.fillStyle = 'rgba(18, 14, 11, 0.9)'
       ctx.fillRect(mmX - 2, mmY - 2, mmW + 4, mmH + 4)
       ctx.strokeStyle = '#92704b'
       ctx.lineWidth = 2
@@ -794,12 +981,23 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         TOWN_BOUNDS.w * sx,
         TOWN_BOUNDS.h * sy
       )
+      // Entrance road & gate dot
+      ctx.fillStyle = '#facc15'
+      ctx.fillRect(mmX + 4, mmY + ENTRANCE_GATE.roadY * sy - 1.5, ENTRANCE_GATE.gateX * sx - 4, 3)
+
       for (const z of HUNTING_ZONE_LIST) {
         const unlocked = isZoneUnlocked(z.id, state.difficultyIndex)
         ctx.fillStyle = unlocked ? z.borderColor : '#3f3f46'
         ctx.fillRect(mmX + z.x * sx, mmY + z.y * sy, z.w * sx, z.h * sy)
       }
-      ctx.fillStyle = state.bossRaidActive ? '#ef4444' : '#7f1d1d'
+      // Demon Castle Portal dot inside Zone 2
+      ctx.fillStyle = '#d946ef'
+      ctx.beginPath()
+      ctx.arc(mmX + DEMON_CASTLE_PORTAL.x * sx, mmY + DEMON_CASTLE_PORTAL.y * sy, 3.2, 0, Math.PI * 2)
+      ctx.fill()
+
+      // Field Boss Arena right between Town and Zone 3
+      ctx.fillStyle = state.bossRaidActive ? '#ef4444' : '#991b1b'
       ctx.fillRect(
         mmX + BOSS_ARENA.x * sx,
         mmY + BOSS_ARENA.y * sy,
@@ -836,7 +1034,7 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
 
   const screenToWorld = (clientX: number, clientY: number) => {
     const canvas = canvasRef.current
-    if (!canvas) return { wx: 1060, wy: 745, lx: 0, ly: 0, rect: { width: 1, height: 1 } }
+    if (!canvas) return { wx: 1090, wy: 545, lx: 0, ly: 0, rect: { width: 1, height: 1 } }
     const rect = canvas.getBoundingClientRect()
     const lx = clientX - rect.left
     const ly = clientY - rect.top
@@ -848,8 +1046,8 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
 
   const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const { lx, ly, rect } = screenToWorld(e.clientX, e.clientY)
-    const mmW = 180
-    const mmH = 108
+    const mmW = 160
+    const mmH = 152
     const mmX = rect.width - mmW - 14
     const mmY = 74
     if (lx >= mmX && lx <= mmX + mmW && ly >= mmY && ly <= mmY + mmH) {
@@ -885,6 +1083,26 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
     const { wx, wy } = screenToWorld(e.clientX, e.clientY)
     const state = stateRef.current
 
+    // 1. Click a visiting hunter at the Town Entrance
+    for (const w of state.waitingHunters) {
+      if (w.status !== 'walking_out' && Math.hypot(w.x - wx, w.y - 16 - wy) <= 28) {
+        onClickWaitingGate()
+        return
+      }
+    }
+
+    // 2. Click Town Entrance Gate / signboard area
+    if (
+      wx >= 230 &&
+      wx <= ENTRANCE_GATE.gateX + 24 &&
+      wy >= ENTRANCE_GATE.roadY - 82 &&
+      wy <= ENTRANCE_GATE.roadY + 48
+    ) {
+      onClickWaitingGate()
+      return
+    }
+
+    // 3. Click an active hunter
     for (const h of state.hunters) {
       if (Math.hypot(h.x - wx, h.y - 12 - wy) <= 24) {
         onSelectHunter(h.id)
@@ -892,16 +1110,24 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
       }
     }
 
-    if (
-      wx >= WAITING_GATE_POS.x - 110 &&
-      wx <= WAITING_GATE_POS.x + 110 &&
-      wy >= WAITING_GATE_POS.y - 26 &&
-      wy <= WAITING_GATE_POS.y + 36
-    ) {
-      onClickWaitingGate()
+    // 4. Click Demon Castle Portal inside Zone 2 (망자의 땅)
+    if (Math.hypot(wx - DEMON_CASTLE_PORTAL.x, wy - DEMON_CASTLE_PORTAL.y) <= 56) {
+      onClickDemonCastlePortal()
       return
     }
 
+    // 5. Click Field Boss Arena (between Town and Zone 3)
+    if (
+      wx >= BOSS_ARENA.x &&
+      wx <= BOSS_ARENA.x + BOSS_ARENA.w &&
+      wy >= BOSS_ARENA.y - 26 &&
+      wy <= BOSS_ARENA.y + BOSS_ARENA.h
+    ) {
+      onClickBossArena()
+      return
+    }
+
+    // 6. Click a Town building
     for (const b of BUILDING_LIST) {
       if (wx >= b.x && wx <= b.x + b.w && wy >= b.y && wy <= b.y + b.h + 18) {
         onSelectBuilding(b.id)

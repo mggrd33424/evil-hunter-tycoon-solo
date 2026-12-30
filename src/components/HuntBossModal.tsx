@@ -1,7 +1,13 @@
 import React from 'react'
 import { Flame, Lock, MapPin, ShieldAlert, Skull, Swords, Trophy } from 'lucide-react'
 import { DIFFICULTIES } from '../data/combat'
-import { BOSS_ARENA, HUNTING_ZONE_LIST, isZoneUnlocked } from '../data/world'
+import {
+  BOSS_ARENA,
+  DEMON_CASTLE_PORTAL,
+  HUNTING_ZONE_LIST,
+  isZoneSpecialtyActive,
+  isZoneUnlocked,
+} from '../data/world'
 import type { GameState, HuntingZoneId } from '../types/game'
 
 interface HuntBossModalProps {
@@ -22,6 +28,7 @@ export const HuntBossModal: React.FC<HuntBossModalProps> = ({
   onClose,
 }) => {
   const curDiff = DIFFICULTIES[state.difficultyIndex] ?? DIFFICULTIES[0]
+  const specialtyOn = isZoneSpecialtyActive(state.difficultyIndex)
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -29,7 +36,7 @@ export const HuntBossModal: React.FC<HuntBossModalProps> = ({
         <div className="modal-header">
           <div className="modal-title">
             <Swords size={18} />
-            <span>5대 특화 사냥터 · 필드 보스 · 난이도 승급</span>
+            <span>5대 사냥터 · 필드 보스 · 난이도 승급</span>
           </div>
           <div className="row">
             <span className="res-chip" style={{ color: curDiff.color }}>
@@ -55,7 +62,7 @@ export const HuntBossModal: React.FC<HuntBossModalProps> = ({
               <div className="row">
                 <Skull size={18} color="#f87171" />
                 <strong style={{ fontSize: 15, color: '#fef08a' }}>
-                  필드 보스: {curDiff.boss.name}
+                  필드 보스: {curDiff.boss.name} (마을 ~ 파멸의 땅 사이 위쪽 제단)
                 </strong>
                 {state.bossDefeatedAtDifficulty.includes(curDiff.index) && (
                   <span className="grade-badge" style={{ color: '#4ade80' }}>
@@ -68,7 +75,7 @@ export const HuntBossModal: React.FC<HuntBossModalProps> = ({
                 <strong>다음 난이도 해금!</strong>
               </div>
               <div style={{ fontSize: 11, color: '#fb923c' }}>
-                보유 뿔피리: <strong>{state.bossHorns}개</strong> (제3사냥터 파멸의 땅 조각 {state.bossHornFragments}/10)
+                보유 뿔피리: <strong>{state.bossHorns}개</strong> (뿔 조각 {state.bossHornFragments}/10)
               </div>
             </div>
             <div className="row">
@@ -95,7 +102,28 @@ export const HuntBossModal: React.FC<HuntBossModalProps> = ({
             </div>
           </div>
 
-          {/* 5 Specialized Hunting Zones */}
+          {/* Pre-Torment vs Torment+ Field Rules Notice */}
+          <div
+            className="card"
+            style={{
+              padding: '8px 12px',
+              borderColor: specialtyOn ? '#facc15' : '#38bdf8',
+              background: specialtyOn ? 'rgba(113, 63, 18, 0.25)' : 'rgba(12, 74, 110, 0.22)',
+              fontSize: 11,
+            }}
+          >
+            {specialtyOn ? (
+              <span style={{ color: '#fde047' }}>
+                ★ <strong>고행 특화 모드 활성!</strong> 사냥터 레벨캡(초과 EXP 감소)이 완전히 해제되었으며, 5개 사냥터 각각의 고유 특화 효과가 모두 적용됩니다.
+              </span>
+            ) : (
+              <span style={{ color: '#bae6fd' }}>
+                📌 <strong>고행 전 성장 구간:</strong> 권장 레벨을 초과한 헌터가 하위 사냥터를 잡으면 EXP가 감소합니다(저레벨 상위 도전 디버프 없음). <strong>고행(Torment)</strong> 진입 시 레벨캡이 해제되고 5대 사냥터 특화 효과가 활성화됩니다!
+              </span>
+            )}
+          </div>
+
+          {/* 5 Hunting Zones */}
           <div className="grid-3">
             {HUNTING_ZONE_LIST.map((z) => {
               const unlocked = isZoneUnlocked(z.id, state.difficultyIndex)
@@ -114,23 +142,43 @@ export const HuntBossModal: React.FC<HuntBossModalProps> = ({
                         {!unlocked && <Lock size={11} style={{ marginRight: 4, verticalAlign: -1 }} />}
                         {z.name}
                       </strong>
-                      <div style={{ fontSize: 10, color: '#38bdf8', fontWeight: 700 }}>
-                        {z.levelGuide} · {z.specialtyTag}
+                      <div
+                        style={{
+                          fontSize: 10,
+                          color: specialtyOn ? '#fde047' : '#38bdf8',
+                          fontWeight: 700,
+                        }}
+                      >
+                        {specialtyOn ? `특화 활성 · ${z.specialtyTag}` : `권장 ${z.levelGuide} (고행 시 특화 활성)`}
                       </div>
                     </div>
-                    <button
-                      className="icon-btn"
-                      onClick={() => {
-                        onFocusCamera(z.x + z.w / 2, z.y + z.h / 2)
-                        onClose()
-                      }}
-                    >
-                      <MapPin size={12} />
-                    </button>
+                    <div className="row" style={{ gap: 4 }}>
+                      {z.id === 'zone_2' && (
+                        <button
+                          className="icon-btn"
+                          title="망자의 땅 내부 마왕성 입구 포탈 보기"
+                          onClick={() => {
+                            onFocusCamera(DEMON_CASTLE_PORTAL.x, DEMON_CASTLE_PORTAL.y)
+                            onClose()
+                          }}
+                        >
+                          🌀
+                        </button>
+                      )}
+                      <button
+                        className="icon-btn"
+                        onClick={() => {
+                          onFocusCamera(z.x + z.w / 2, z.y + z.h / 2)
+                          onClose()
+                        }}
+                      >
+                        <MapPin size={12} />
+                      </button>
+                    </div>
                   </div>
 
                   <p className="muted" style={{ fontSize: 10, lineHeight: 1.4 }}>
-                    {z.subtitle}
+                    {specialtyOn ? z.subtitle : z.preTormentDesc}
                   </p>
 
                   {unlocked ? (

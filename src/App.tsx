@@ -58,6 +58,7 @@ import {
   runDungeonFloor,
   sandboxAction,
   sellEquipmentAction,
+  setAutoRejectRankAction,
   summonFieldBoss,
   summonWithScroll,
   unequipItemAction,
@@ -279,6 +280,8 @@ export function App() {
         onSelectBuilding={handleSelectBuildingOnMap}
         onSelectHunter={(id) => setSelectedHunterId(id)}
         onClickWaitingGate={() => setActiveModal('recruit')}
+        onClickDemonCastlePortal={() => setActiveModal('endgame')}
+        onClickBossArena={() => setActiveModal('hunt')}
       />
 
       {/* Top HUD */}
@@ -359,7 +362,7 @@ export function App() {
           <button
             className="icon-btn"
             title="마을 중앙"
-            onClick={() => focusCamera(BUILDINGS.town_hall.doorX, 745)}
+            onClick={() => focusCamera(1090, 545)}
           >
             중앙
           </button>
@@ -690,6 +693,8 @@ export function App() {
           onBuyScroll={(st, qty) =>
             runAction(buyScrollWithGems(stateRef.current, st, qty), () => sfx.playCoin())
           }
+          onSetAutoReject={(rank) => runAction(setAutoRejectRankAction(stateRef.current, rank))}
+          onFocusCamera={focusCamera}
           onClose={() => setActiveModal(null)}
         />
       )}
