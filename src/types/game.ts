@@ -263,14 +263,22 @@ export interface MonsterEntity {
     | 'slime'
     | 'goblin'
     | 'skeleton'
+    | 'zombie'
     | 'orc'
     | 'wolf'
+    | 'vampire'
     | 'gargoyle'
+    | 'succubus'
     | 'demon'
     | 'golem'
+    | 'boss_titan'
+    | 'boss_beholder'
+    | 'boss_baphomet'
+    | 'boss_balrog'
+    | 'boss_dragon'
+    | 'boss_angel'
     | 'boss_ogre'
     | 'boss_lich'
-    | 'boss_dragon'
   color: string
   accentColor: string
   size: number

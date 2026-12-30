@@ -7,7 +7,7 @@ import {
   STAT_GRADE_META,
   TRAIT_MAP,
 } from '../data/hunters'
-import { ENTRANCE_GATE, MAX_WAITING_QUEUE, getMaxHunterCapacity } from '../data/world'
+import { HUNTER_WAITING_HALL, MAX_WAITING_QUEUE, getMaxHunterCapacity } from '../data/world'
 import type { GameState, ScrollType } from '../types/game'
 
 interface RecruitModalProps {
@@ -50,7 +50,7 @@ export const RecruitModal: React.FC<RecruitModalProps> = ({
         <div className="modal-header">
           <div className="modal-title">
             <UserPlus size={18} />
-            <span>마을 입구 방문 대기소 & 초대장 소환</span>
+            <span>헌터 대기소 & 초대장 소환</span>
           </div>
           <div className="row">
             <span className="res-chip">
@@ -71,7 +71,7 @@ export const RecruitModal: React.FC<RecruitModalProps> = ({
               className={`tab-btn ${tab === 'waiting' ? 'active' : ''}`}
               onClick={() => setTab('waiting')}
             >
-              🚪 마을 입구 대기열 ({activeWaiting.length}/{MAX_WAITING_QUEUE})
+              🏛️ 헌터 대기소 ({activeWaiting.length}/{MAX_WAITING_QUEUE})
             </button>
             <button
               className={`tab-btn ${tab === 'summon' ? 'active' : ''}`}
@@ -83,27 +83,27 @@ export const RecruitModal: React.FC<RecruitModalProps> = ({
 
           {tab === 'waiting' && (
             <div className="col" style={{ gap: 10 }}>
-              {/* Town Entrance Status & Optional Auto-Reject Filter */}
+              {/* Dedicated 헌터 대기소 Status & Optional Auto-Reject Filter */}
               <div className="card col" style={{ gap: 8 }}>
                 <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
                   <div>
                     <strong style={{ color: '#fef08a', fontSize: 13 }}>
-                      🚪 마을 서쪽 입구 방문 현황 ({activeWaiting.length}/{MAX_WAITING_QUEUE}명)
+                      🏛️ 헌터 대기소 방문 현황 ({activeWaiting.length}/{MAX_WAITING_QUEUE}명)
                     </strong>
                     <div className="muted" style={{ fontSize: 11 }}>
                       {activeWaiting.length >= MAX_WAITING_QUEUE
-                        ? '대기열이 가득 찼습니다. 영입 또는 거절로 자리를 비워야 다음 헌터가 도착합니다.'
-                        : `일정 시간마다 새 헌터가 입구 길을 따라 걸어옵니다 · 다음 방문까지 ${nextArrivalSec}초`}
+                        ? '헌터 대기소가 가득 찼습니다. 영입 또는 거절로 자리를 비워야 다음 헌터가 도착합니다.'
+                        : `일정 시간마다 새 헌터가 북쪽 길을 따라 헌터 대기소에 도착합니다 · 다음 방문까지 ${nextArrivalSec}초`}
                     </div>
                   </div>
                   <button
                     className="btn btn-sm"
                     onClick={() => {
-                      onFocusCamera(ENTRANCE_GATE.gateX - 60, ENTRANCE_GATE.gateY)
+                      onFocusCamera(HUNTER_WAITING_HALL.gateX, HUNTER_WAITING_HALL.y + 80)
                       onClose()
                     }}
                   >
-                    <MapPin size={12} /> 마을 입구 보기
+                    <MapPin size={12} /> 헌터 대기소 보기
                   </button>
                 </div>
 

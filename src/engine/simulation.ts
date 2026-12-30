@@ -197,8 +197,8 @@ export function createInitialGameState(): GameState {
     const h = createHunter('advanced', { forcedClass: cls, usedNames })
     usedNames.add(h.name)
     h.assignedZone = starterZones[i]
-    h.x = 995 + i * 75
-    h.y = 315 + (i % 2) * 34
+    h.x = 980 + i * 78
+    h.y = 355 + (i % 2) * 34
     return h
   })
 
@@ -218,7 +218,7 @@ export function createInitialGameState(): GameState {
   }
 
   return {
-    version: 4,
+    version: 5,
     townName: '새벽의 헌터 마을',
     difficultyIndex: 0,
     highestDifficultyUnlocked: 0,
@@ -342,8 +342,8 @@ export function createInitialGameState(): GameState {
         hunter: waiting2,
         arrivedAt: 0,
         expiresAt: 220,
-        x: 170,
-        y: slot1.y,
+        x: ENTRANCE_GATE.spawnX + 70,
+        y: ENTRANCE_GATE.spawnY + 42,
         targetX: slot1.x,
         targetY: slot1.y,
         status: 'walking_in',
@@ -894,13 +894,13 @@ export function tickSimulation(state: GameState, rawDt: number, events?: SimEven
         w.facing = 'right'
         if (minFilterRank >= 0 && (RANK_ORDER[w.hunter.rank] ?? 0) < minFilterRank) {
           w.status = 'walking_out'
-          w.targetX = ENTRANCE_GATE.spawnX - 25
-          w.targetY = ENTRANCE_GATE.spawnY + 12
+          w.targetX = ENTRANCE_GATE.spawnX
+          w.targetY = ENTRANCE_GATE.spawnY - 12
           pushFloatText(state, w.x, w.y - 18, '자동 거절', '#94a3b8', 0.85)
         } else {
           w.status = 'waiting'
           if (w.hunter.rank === 'legendary') {
-            pushFloatText(state, w.x, w.y - 24, '★ 레전더리 헌터 방문! ★', '#fde047', 1.25)
+            pushFloatText(state, w.x, w.y - 24, '★ 레전더리 헌터 도착! ★', '#fde047', 1.25)
           }
         }
       }
@@ -920,7 +920,7 @@ export function tickSimulation(state: GameState, rawDt: number, events?: SimEven
     }
   }
   state.waitingHunters = state.waitingHunters.filter(
-    (w) => !(w.status === 'walking_out' && w.x <= ENTRANCE_GATE.spawnX - 10)
+    (w) => !(w.status === 'walking_out' && w.y <= ENTRANCE_GATE.spawnY + 8)
   )
 
   // Auto-equip check every 2.5 sim seconds

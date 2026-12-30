@@ -38,13 +38,13 @@ export function parseGameState(raw: string | null): GameState | null {
       return null
     }
     const base = createInitialGameState()
-    const isPreV4Map = (parsed.version ?? 1) < 4
+    const isPreV5Map = (parsed.version ?? 1) < 5
     const diffIdx = parsed.difficultyIndex ?? 0
 
     const migratedHunters = parsed.hunters.map((h, i) => ({
       ...h,
-      x: isPreV4Map ? BUILDINGS.town_hall.doorX - 110 + (i % 5) * 55 : h.x,
-      y: isPreV4Map ? BUILDINGS.town_hall.doorY + 45 + Math.floor(i / 5) * 32 : h.y,
+      x: isPreV5Map ? BUILDINGS.town_hall.doorX - 180 + (i % 5) * 65 : h.x,
+      y: isPreV5Map ? BUILDINGS.town_hall.doorY + 45 + Math.floor(i / 5) * 32 : h.y,
       awakeningCount: h.awakeningCount ?? 0,
       slotEngravings: h.slotEngravings ?? {},
       transcendCooldown: h.transcendCooldown ?? 6,
@@ -69,17 +69,17 @@ export function parseGameState(raw: string | null): GameState | null {
       const slot = getWaitingSlotPos(Math.min(4, i))
       return {
         ...w,
-        x: typeof w.x === 'number' && !isPreV4Map ? w.x : slot.x,
-        y: typeof w.y === 'number' && !isPreV4Map ? w.y : slot.y,
-        targetX: typeof w.targetX === 'number' && !isPreV4Map ? w.targetX : slot.x,
-        targetY: typeof w.targetY === 'number' && !isPreV4Map ? w.targetY : slot.y,
+        x: typeof w.x === 'number' && !isPreV5Map ? w.x : slot.x,
+        y: typeof w.y === 'number' && !isPreV5Map ? w.y : slot.y,
+        targetX: typeof w.targetX === 'number' && !isPreV5Map ? w.targetX : slot.x,
+        targetY: typeof w.targetY === 'number' && !isPreV5Map ? w.targetY : slot.y,
         status: w.status ?? ('waiting' as const),
         animPhase: w.animPhase ?? 0,
         facing: w.facing ?? ('right' as const),
       }
     })
 
-    const migratedMonsters = isPreV4Map
+    const migratedMonsters = isPreV5Map
       ? HUNTING_ZONE_LIST.filter((z) => isZoneUnlocked(z.id, diffIdx)).flatMap((z) =>
           Array.from({ length: z.maxMonsters }, () => spawnZoneMonster(z.id, diffIdx))
         )
@@ -93,7 +93,7 @@ export function parseGameState(raw: string | null): GameState | null {
     return {
       ...base,
       ...parsed,
-      version: 4,
+      version: 5,
       darkSouls: parsed.darkSouls ?? 0,
       paragonSeals: parsed.paragonSeals ?? 0,
       phoenixFeathers: parsed.phoenixFeathers ?? base.phoenixFeathers,
@@ -128,8 +128,8 @@ export function parseGameState(raw: string | null): GameState | null {
       waitingNextSpawnSec: parsed.waitingNextSpawnSec ?? WAITING_SPAWN_INTERVAL_SEC,
       autoRejectBelowRank: parsed.autoRejectBelowRank ?? 'none',
       monsters: migratedMonsters,
-      activeBossId: isPreV4Map ? null : (parsed.activeBossId ?? null),
-      bossRaidActive: isPreV4Map ? false : (parsed.bossRaidActive ?? false),
+      activeBossId: isPreV5Map ? null : (parsed.activeBossId ?? null),
+      bossRaidActive: isPreV5Map ? false : (parsed.bossRaidActive ?? false),
       stats: { ...base.stats, ...(parsed.stats ?? {}) },
       projectiles: [],
       floatingTexts: [],

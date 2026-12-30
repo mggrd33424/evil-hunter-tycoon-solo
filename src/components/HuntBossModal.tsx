@@ -241,7 +241,7 @@ export const HuntBossModal: React.FC<HuntBossModalProps> = ({
                       <span className="muted" style={{ fontSize: 10 }}>{d.recommendedLevel}</span>
                     </div>
                     <div className="muted" style={{ fontSize: 10 }}>
-                      [{d.equipSetName}] · 타운홀 Lv.{d.reqTownHallLevel}
+                      [{d.equipSetName}] · 마을회관 Lv.{d.reqTownHallLevel}
                       {d.index === 4 && <span style={{ color: '#facc15' }}> · 5사냥터 개방!</span>}
                     </div>
                     <button

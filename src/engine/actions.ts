@@ -57,10 +57,10 @@ export function upgradeBuilding(state: GameState, buildingId: BuildingId): Actio
 
   if (buildingId !== 'town_hall') {
     if (bState.level === 0 && thLevel < def.unlockTownHallLevel) {
-      return { ok: false, message: `타운홀 Lv.${def.unlockTownHallLevel} 달성 시 해금됩니다.` }
+      return { ok: false, message: `마을회관 Lv.${def.unlockTownHallLevel} 달성 시 해금됩니다.` }
     }
     if (bState.level >= thLevel && bState.level > 0) {
-      return { ok: false, message: `건물 레벨은 타운홀 레벨(Lv.${thLevel})을 초과할 수 없습니다.` }
+      return { ok: false, message: `건물 레벨은 마을회관 레벨(Lv.${thLevel})을 초과할 수 없습니다.` }
     }
   }
   if (bState.level >= def.maxLevel) {
@@ -88,16 +88,16 @@ export function upgradeBuilding(state: GameState, buildingId: BuildingId): Actio
 export function recruitWaitingHunter(state: GameState, waitingId: string): ActionResult {
   const maxCap = getMaxHunterCapacity(state.buildings.town_hall.level)
   if (state.hunters.length >= maxCap) {
-    return { ok: false, message: `헌터 정원이 가득 찼습니다 (${maxCap}명). 타운홀을 업그레이드하세요.` }
+    return { ok: false, message: `헌터 정원이 가득 찼습니다 (${maxCap}명). 마을회관을 업그레이드하세요.` }
   }
   const idx = state.waitingHunters.findIndex((w) => w.id === waitingId && w.status !== 'walking_out')
-  if (idx === -1) return { ok: false, message: '대기 중인 헌터를 찾을 수 없습니다.' }
+  if (idx === -1) return { ok: false, message: '헌터 대기소에서 해당 헌터를 찾을 수 없습니다.' }
 
   const [waiting] = state.waitingHunters.splice(idx, 1)
   const hunter = waiting.hunter
-  // Step right through the Town Entrance Gate into the town!
-  hunter.x = ENTRANCE_GATE.enterTownX + (Math.random() - 0.5) * 20
-  hunter.y = ENTRANCE_GATE.enterTownY + (Math.random() - 0.5) * 24
+  // Step right down from the 헌터 대기소 into the town plaza!
+  hunter.x = ENTRANCE_GATE.enterTownX + (Math.random() - 0.5) * 32
+  hunter.y = ENTRANCE_GATE.enterTownY + (Math.random() - 0.5) * 18
   hunter.facing = 'right'
   hunter.aiState = 'idle_town'
   state.hunters.push(hunter)
@@ -108,13 +108,13 @@ export function recruitWaitingHunter(state: GameState, waitingId: string): Actio
 
 export function dismissWaitingHunter(state: GameState, waitingId: string): ActionResult {
   const target = state.waitingHunters.find((w) => w.id === waitingId)
-  if (!target) return { ok: false, message: '대기 중인 헌터를 찾을 수 없습니다.' }
+  if (!target) return { ok: false, message: '헌터 대기소에서 해당 헌터를 찾을 수 없습니다.' }
   target.status = 'walking_out'
-  target.targetX = ENTRANCE_GATE.spawnX - 25
-  target.targetY = ENTRANCE_GATE.spawnY + 12
+  target.targetX = ENTRANCE_GATE.spawnX
+  target.targetY = ENTRANCE_GATE.spawnY - 12
   target.facing = 'left'
   pushFloatText(state, target.x, target.y - 14, '거절됨', '#f87171', 0.9)
-  return { ok: true, message: `${target.hunter.name}을(를) 마을 입구에서 돌려보냈습니다.` }
+  return { ok: true, message: `${target.hunter.name}을(를) 헌터 대기소에서 돌려보냈습니다.` }
 }
 
 export function setAutoRejectRankAction(
@@ -128,7 +128,7 @@ export function setAutoRejectRankAction(
     superior: '슈페리어 미만 자동 거절',
     heroic: '히로익 미만 자동 거절',
   }
-  return { ok: true, message: `방문 헌터 필터: ${labels[rank]}` }
+  return { ok: true, message: `헌터 대기소 필터: ${labels[rank]}` }
 }
 
 export function buyScrollWithGems(
@@ -170,8 +170,8 @@ export function summonWithScroll(
       hunter: h,
       arrivedAt: state.stats.playTimeSeconds,
       expiresAt: state.stats.playTimeSeconds + 600,
-      x: Math.max(ENTRANCE_GATE.spawnX, 175 - i * 28),
-      y: ENTRANCE_GATE.spawnY,
+      x: ENTRANCE_GATE.spawnX + 40 + i * 24,
+      y: ENTRANCE_GATE.spawnY + 20,
       targetX: slot.x,
       targetY: slot.y,
       status: 'walking_in',
@@ -644,8 +644,8 @@ export function summonFieldBoss(state: GameState): ActionResult {
       h.aiState = 'boss_raid'
     }
   }
-  pushFloatText(state, boss.x, boss.y - 30, `경고! ${boss.name} 출현!`, '#ef4444', 1.45)
-  return { ok: true, message: `${boss.name}이(가) 북쪽 보스 제단에 소환되었습니다! 전 헌터 집결!` }
+  pushFloatText(state, boss.x, boss.y - 36, `경고! ${boss.name} 출현!`, '#fef08a', 1.35)
+  return { ok: true, message: `${boss.name}이(가) 필드 보스 제단에 소환되었습니다! 전 헌터 집결!` }
 }
 
 export function changeDifficulty(state: GameState, targetIndex: number): ActionResult {
@@ -662,7 +662,7 @@ export function changeDifficulty(state: GameState, targetIndex: number): ActionR
   if (state.buildings.town_hall.level < target.reqTownHallLevel) {
     return {
       ok: false,
-      message: `[${target.name}] 진입에는 타운홀 Lv.${target.reqTownHallLevel} 이상이 필요합니다.`,
+      message: `[${target.name}] 진입에는 마을회관 Lv.${target.reqTownHallLevel} 이상이 필요합니다.`,
     }
   }
 
@@ -681,7 +681,7 @@ export function changeDifficulty(state: GameState, targetIndex: number): ActionR
     if (!isZoneUnlocked(h.assignedZone, targetIndex)) h.assignedZone = 'zone_1'
   }
   const zoneNotice =
-    targetIndex >= 4 ? ' ★ 제4사냥터(심연의 틈) & 제5사냥터(태초의 격전지) 개방!' : ''
+    targetIndex >= 4 ? ' ★ IV. 심연의 틈 & V. 태초의 격전지 개방 + 특화 활성!' : ''
   return {
     ok: true,
     message: `마을 난이도가 [${target.name}](으)로 변경되었습니다!${zoneNotice}`,
@@ -690,7 +690,7 @@ export function changeDifficulty(state: GameState, targetIndex: number): ActionR
 
 export function runDungeonFloor(state: GameState, floor: number): ActionResult {
   if (state.buildings.dungeon_gate.level < 1) {
-    return { ok: false, message: '타운홀 Lv.2 달성 후 지하 던전 입구를 먼저 건설하세요!' }
+    return { ok: false, message: '마을회관 Lv.2 달성 후 지하던전 입구를 먼저 건설하세요!' }
   }
   const party = state.hunters.filter((h) => state.dungeon.currentPartyIds.includes(h.id))
   const activeParty = party.length > 0 ? party.slice(0, 5) : state.hunters.slice(0, 5)
@@ -953,15 +953,15 @@ export function sandboxAction(
         hunter: leg,
         arrivedAt: state.stats.playTimeSeconds,
         expiresAt: state.stats.playTimeSeconds + 999,
-        x: 210,
-        y: ENTRANCE_GATE.spawnY,
+        x: ENTRANCE_GATE.spawnX + 60,
+        y: ENTRANCE_GATE.spawnY + 35,
         targetX: slot.x,
         targetY: slot.y,
         status: 'walking_in',
         animPhase: 0,
         facing: 'right',
       })
-      return { ok: true, message: `올보라 레전더리 헌터 [${leg.name}]이(가) 마을 입구로 걸어오고 있습니다!` }
+      return { ok: true, message: `올보라 레전더리 헌터 [${leg.name}]이(가) 헌터 대기소로 걸어오고 있습니다!` }
     }
     case 'spawn_gunner': {
       const usedNames = new Set(state.hunters.map((h) => h.name))
@@ -972,15 +972,15 @@ export function sandboxAction(
         hunter: leg,
         arrivedAt: state.stats.playTimeSeconds,
         expiresAt: state.stats.playTimeSeconds + 999,
-        x: 210,
-        y: ENTRANCE_GATE.spawnY,
+        x: ENTRANCE_GATE.spawnX + 60,
+        y: ENTRANCE_GATE.spawnY + 35,
         targetX: slot.x,
         targetY: slot.y,
         status: 'walking_in',
         animPhase: 0,
         facing: 'right',
       })
-      return { ok: true, message: `올보라 레전더리 거너 [${leg.name}]이(가) 마을 입구로 걸어오고 있습니다!` }
+      return { ok: true, message: `올보라 레전더리 거너 [${leg.name}]이(가) 헌터 대기소로 걸어오고 있습니다!` }
     }
     case 'spawn_dark_knight': {
       const usedNames = new Set(state.hunters.map((h) => h.name))
@@ -991,15 +991,15 @@ export function sandboxAction(
         hunter: leg,
         arrivedAt: state.stats.playTimeSeconds,
         expiresAt: state.stats.playTimeSeconds + 999,
-        x: 210,
-        y: ENTRANCE_GATE.spawnY,
+        x: ENTRANCE_GATE.spawnX + 60,
+        y: ENTRANCE_GATE.spawnY + 35,
         targetX: slot.x,
         targetY: slot.y,
         status: 'walking_in',
         animPhase: 0,
         facing: 'right',
       })
-      return { ok: true, message: `올보라 레전더리 다크나이트 [${leg.name}]이(가) 마을 입구로 걸어오고 있습니다!` }
+      return { ok: true, message: `올보라 레전더리 다크나이트 [${leg.name}]이(가) 헌터 대기소로 걸어오고 있습니다!` }
     }
     case 'heal_all':
       for (const h of state.hunters) {

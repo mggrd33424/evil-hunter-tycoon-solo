@@ -26,8 +26,8 @@ const TOWN_BUFF_CARDS: { key: keyof TownBuffBuildings; name: string; desc: strin
   { key: 'bank', name: '은행 (금고)', desc: '마을 및 사냥 골드 획득량 영구 증가', perLv: '골드 +6%/Lv' },
   { key: 'fountainHp', name: '생명의 샘 · 체력', desc: '마을 전 헌터 최대 체력 영구 증가', perLv: '체력 +3.5%/Lv' },
   { key: 'fountainDef', name: '생명의 샘 · 방어', desc: '마을 전 헌터 방어력 영구 증가', perLv: '방어력 +3.2%/Lv' },
-  { key: 'monumentAtk', name: '용기의 동상 · 공격', desc: '마을 전 헌터 공격력 영구 증가', perLv: '공격력 +3%/Lv' },
-  { key: 'monumentCrit', name: '용기의 동상 · 치피', desc: '마을 전 헌터 치명타 피해 영구 증가', perLv: '치명타 피해 +4%/Lv' },
+  { key: 'monumentAtk', name: '용기의 비석 · 공격', desc: '마을 전 헌터 공격력 영구 증가', perLv: '공격력 +3%/Lv' },
+  { key: 'monumentCrit', name: '용기의 비석 · 치피', desc: '마을 전 헌터 치명타 피해 영구 증가', perLv: '치명타 피해 +4%/Lv' },
   { key: 'libraryDrop', name: '지식의 도서관', desc: '필드 재료 & 고급재료 드랍률 영구 증가', perLv: '드랍률 +3%/Lv' },
 ]
 
@@ -81,7 +81,7 @@ export const TownModal: React.FC<TownModalProps> = ({
               className={`tab-btn ${tab === 'buffs' ? 'active' : ''}`}
               onClick={() => setTab('buffs')}
             >
-              4대 마을 버프 건물 (은행·샘·동상·도서관)
+              4대 마을 버프 건물 (은행·샘·비석·도서관)
             </button>
             <button
               className={`tab-btn ${tab === 'bounty' ? 'active' : ''}`}
@@ -111,7 +111,7 @@ export const TownModal: React.FC<TownModalProps> = ({
                         <strong style={{ color: '#fef08a', fontSize: 13 }}>{def.name}</strong>
                         <div className="muted" style={{ fontSize: 11 }}>
                           {bState.level === 0
-                            ? `미건설 (타운홀 Lv.${def.unlockTownHallLevel} 필요)`
+                            ? `미건설 (마을회관 Lv.${def.unlockTownHallLevel} 필요)`
                             : `Lv.${bState.level} / ${def.maxLevel}`}
                         </div>
                       </div>

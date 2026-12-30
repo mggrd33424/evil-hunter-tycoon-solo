@@ -362,12 +362,56 @@ export function App() {
           <button
             className="icon-btn"
             title="마을 중앙"
-            onClick={() => focusCamera(1090, 545)}
+            onClick={() => focusCamera(1120, 460)}
           >
             중앙
           </button>
         </div>
       </header>
+
+      {/* Original-Style Top-Right Quick Status Badges (헌터 대기중 · 콜로세움 · 필드보스) */}
+      <div className="eht-quick-badges">
+        <button
+          className={`eht-badge-btn ${
+            state.waitingHunters.some((w) => w.status !== 'walking_out') ? 'waiting-active' : ''
+          }`}
+          onClick={() => setActiveModal('recruit')}
+          title="헌터 대기소 열기"
+        >
+          <span style={{ fontSize: 15 }}>🏛️</span>
+          <span style={{ color: '#7dd3fc' }}>헌터 대기중</span>
+          <span style={{ fontSize: 9, color: '#fef08a' }}>
+            {state.waitingHunters.filter((w) => w.status !== 'walking_out').length}/5명
+          </span>
+        </button>
+
+        <button
+          className="eht-badge-btn"
+          onClick={() => setActiveModal('colosseum')}
+          title="콜로세움 입장하기"
+        >
+          <span style={{ fontSize: 15 }}>🛡️</span>
+          <span style={{ color: '#fde68a' }}>콜로세움</span>
+          <span style={{ fontSize: 9, color: '#cbd5e1' }}>입장하기</span>
+        </button>
+
+        <button
+          className={`eht-badge-btn ${activeBoss ? 'boss-active' : ''}`}
+          onClick={() => {
+            if (activeBoss) focusCamera(activeBoss.x, activeBoss.y)
+            else setActiveModal('hunt')
+          }}
+          title="필드 보스 소환 / 위치 이동"
+        >
+          <span style={{ fontSize: 15 }}>👹</span>
+          <span style={{ color: activeBoss ? '#fca5a5' : '#fb923c' }}>
+            {activeBoss ? '진행중!' : '필드보스'}
+          </span>
+          <span style={{ fontSize: 9, color: '#fef08a' }}>
+            {activeBoss ? curDiff.boss.name : `뿔피리 ${state.bossHorns}`}
+          </span>
+        </button>
+      </div>
 
       {/* Active Boss Raid HP Alert Bar */}
       {activeBoss && (

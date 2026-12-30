@@ -6,7 +6,7 @@ import {
   BUILDINGS,
   BUILDING_LIST,
   DEMON_CASTLE_PORTAL,
-  ENTRANCE_GATE,
+  HUNTER_WAITING_HALL,
   HUNTING_ZONE_LIST,
   MAX_WAITING_QUEUE,
   SOUTH_GATE_POS,
@@ -46,21 +46,17 @@ const WORLD_PROPS: TreeProp[] = (() => {
   for (let i = 0; i < 180; i++) {
     const x = 40 + rand() * (WORLD_WIDTH - 80)
     const y = 40 + rand() * (WORLD_HEIGHT - 80)
-    // Keep Town clear
+    // Keep Town & North Hunter Waiting Hall clear
     if (
       x > TOWN_BOUNDS.x - 45 &&
       x < TOWN_BOUNDS.x + TOWN_BOUNDS.w + 45 &&
-      y > TOWN_BOUNDS.y - 45 &&
+      y > 10 &&
       y < TOWN_BOUNDS.y + TOWN_BOUNDS.h + 50
     ) {
       continue
     }
-    // Keep West Entrance road clear
-    if (x < TOWN_BOUNDS.x + 10 && y > ENTRANCE_GATE.roadY - 75 && y < ENTRANCE_GATE.roadY + 75) {
-      continue
-    }
     // Keep South Expedition road clear
-    if (Math.abs(x - SOUTH_GATE_POS.x) < 60 && y > TOWN_BOUNDS.y + TOWN_BOUNDS.h - 20 && y < 1640) {
+    if (Math.abs(x - SOUTH_GATE_POS.x) < 60 && y > TOWN_BOUNDS.y + TOWN_BOUNDS.h - 20 && y < 1660) {
       continue
     }
     // Keep Boss Arena clear
@@ -124,112 +120,288 @@ function drawBuilding(
   const def = BUILDINGS[bId]
   const { x, y, w, h, roofColor, wallColor, accentColor } = def
   const locked = level <= 0
+  const cx = x + w / 2
 
+  // Ground shadow
   ctx.fillStyle = 'rgba(0,0,0,0.34)'
   ctx.fillRect(x + 6, y + h - 8, w, 14)
 
   if (locked) {
-    pxRect(ctx, x, y + 18, w, h - 18, '#3f3832')
+    // Ruined wooden scaffolding (matching unbuilt plots in reference screenshot!)
+    pxRect(ctx, x + 2, y + 22, w - 4, h - 24, '#443a31')
     ctx.strokeStyle = '#78716c'
     ctx.lineWidth = 2
     ctx.setLineDash([6, 4])
-    ctx.strokeRect(x + 2, y + 20, w - 4, h - 22)
+    ctx.strokeRect(x + 4, y + 24, w - 8, h - 28)
     ctx.setLineDash([])
-    ctx.fillStyle = '#d6d3d1'
+    // Broken timber beams
+    pxRect(ctx, x + 10, y + 30, 5, h - 38, '#785a3a')
+    pxRect(ctx, x + w - 15, y + 30, 5, h - 38, '#785a3a')
+    pxRect(ctx, x + 10, y + 34, w - 20, 4, '#926f47')
+    ctx.fillStyle = '#e7e5e4'
     ctx.font = 'bold 11px "Noto Sans KR", sans-serif'
     ctx.textAlign = 'center'
-    ctx.fillText(`${def.shortName} (미건설)`, x + w / 2, y + h / 2 + 6)
+    ctx.fillText(`${def.shortName} (미건설)`, cx, y + h / 2 + 8)
     ctx.fillStyle = '#facc15'
     ctx.font = '10px "Noto Sans KR", sans-serif'
-    ctx.fillText(`타운홀 Lv.${def.unlockTownHallLevel}`, x + w / 2, y + h / 2 + 21)
+    ctx.fillText(`마을회관 Lv.${def.unlockTownHallLevel}`, cx, y + h / 2 + 23)
     return
   }
 
-  pxRect(ctx, x - 2, y + h - 12, w + 4, 12, '#57534e')
-  pxRect(ctx, x, y + h - 10, w, 8, '#78716c')
+  const winColor = isNight || occupiedCount > 0 ? '#fef08a' : '#7dd3fc'
 
-  const wallTop = y + Math.floor(h * 0.36)
-  const wallH = h - Math.floor(h * 0.36) - 8
-  pxRect(ctx, x + 4, wallTop, w - 8, wallH, wallColor)
+  // === BESPOKE AUTHENTIC BUILDING PIXEL ART (modeled after uploaded EHT screenshot) ===
+  if (bId === 'sanctuary') {
+    // 부활의 성소: Stepped circular stone altar + Stone Angel Statue with golden halo & glowing arch!
+    ctx.fillStyle = '#57534e'
+    ctx.beginPath()
+    ctx.ellipse(cx, y + h - 10, 46, 18, 0, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = '#78716c'
+    ctx.beginPath()
+    ctx.ellipse(cx, y + h - 18, 36, 14, 0, 0, Math.PI * 2)
+    ctx.fill()
+    // Glowing golden resurrection alcove
+    const glow = 0.6 + Math.sin(time * 3.5) * 0.3
+    ctx.fillStyle = `rgba(250, 204, 21, ${glow * 0.45})`
+    ctx.beginPath()
+    ctx.arc(cx, y + h - 36, 30, 0, Math.PI * 2)
+    ctx.fill()
+    pxRect(ctx, cx - 10, y + h - 38, 20, 24, '#292524')
+    pxRect(ctx, cx - 7, y + h - 35, 14, 20, '#fef08a')
+    // Angel wings (spread stone wings)
+    pxRect(ctx, cx - 28, y + 20, 18, 16, '#cbd5e1')
+    pxRect(ctx, cx - 24, y + 14, 14, 10, '#e2e8f0')
+    pxRect(ctx, cx + 10, y + 20, 18, 16, '#cbd5e1')
+    pxRect(ctx, cx + 10, y + 14, 14, 10, '#e2e8f0')
+    // Angel robe & head
+    pxRect(ctx, cx - 11, y + 24, 22, 32, '#cbd5e1')
+    pxRect(ctx, cx - 7, y + 28, 14, 24, '#e2e8f0')
+    pxRect(ctx, cx - 7, y + 12, 14, 12, '#f1f5f9')
+    // Golden Halo floating above Angel!
+    ctx.strokeStyle = '#facc15'
+    ctx.lineWidth = 2.5
+    ctx.beginPath()
+    ctx.ellipse(cx, y + 6, 11, 4, 0, 0, Math.PI * 2)
+    ctx.stroke()
+  } else if (bId === 'dungeon_gate') {
+    // 지하던전 입구: Craggy grey rock cave archway with dark purple portal & skull signpost!
+    pxRect(ctx, x + 4, y + h - 10, w - 8, 10, '#57534e')
+    // Craggy stone cave boulders forming an arch
+    pxRect(ctx, x + 12, y + 24, w - 24, h - 30, '#52525b')
+    pxRect(ctx, x + 22, y + 12, w - 44, 18, '#71717a')
+    pxRect(ctx, x + 8, y + 36, 18, h - 42, '#3f3f46')
+    pxRect(ctx, x + w - 26, y + 36, 18, h - 42, '#3f3f46')
+    pxRect(ctx, x + 28, y + 14, 22, 8, '#a1a1aa')
+    // Glowing dark-violet dungeon mouth
+    const dpulse = 0.65 + Math.sin(time * 3) * 0.25
+    pxRect(ctx, cx - 20, y + 34, 40, h - 42, '#1e1b4b')
+    ctx.fillStyle = `rgba(192, 132, 252, ${dpulse * 0.65})`
+    ctx.beginPath()
+    ctx.ellipse(cx, y + 58, 16, 20, 0, 0, Math.PI * 2)
+    ctx.fill()
+    // Scattered bones & wooden skull warning sign (☠) on left
+    pxRect(ctx, x - 2, y + h - 28, 4, 20, '#78350f')
+    pxRect(ctx, x - 9, y + h - 36, 18, 14, '#92400e')
+    pxRect(ctx, x - 5, y + h - 33, 10, 8, '#f8fafc')
+    pxRect(ctx, x - 3, y + h - 31, 2, 2, '#1c1917')
+    pxRect(ctx, x + 1, y + h - 31, 2, 2, '#1c1917')
+    pxRect(ctx, x + w - 18, y + h - 8, 10, 3, '#e7e5e4')
+  } else if (bId === 'colosseum') {
+    // 콜로세움: Crenellated stone fortress keep with iron portcullis & HUGE crossed blue swords + golden crown!
+    pxRect(ctx, x + 2, y + 26, w - 4, h - 32, '#64748b')
+    pxRect(ctx, x + 6, y + 30, w - 12, h - 38, '#94a3b8')
+    // Crenellations along fortress parapet
+    for (let bx = x + 2; bx < x + w - 8; bx += 18) {
+      pxRect(ctx, bx, y + 18, 12, 10, '#cbd5e1')
+      pxRect(ctx, bx, y + 18, 12, 3, '#e2e8f0')
+    }
+    // Iron portcullis arched gate
+    pxRect(ctx, cx - 16, y + h - 38, 32, 32, '#27272a')
+    for (let gx = cx - 12; gx <= cx + 10; gx += 7) {
+      pxRect(ctx, gx, y + h - 36, 3, 28, '#92400e')
+    }
+    pxRect(ctx, cx - 14, y + h - 24, 28, 3, '#92400e')
+    // Iconic Crossed Blue Swords + Golden Crown Crest on roof!
+    ctx.strokeStyle = '#38bdf8'
+    ctx.lineWidth = 5
+    ctx.beginPath()
+    ctx.moveTo(cx - 22, y + 22)
+    ctx.lineTo(cx + 22, y - 10)
+    ctx.moveTo(cx + 22, y + 22)
+    ctx.lineTo(cx - 22, y - 10)
+    ctx.stroke()
+    ctx.strokeStyle = '#e0f2fe'
+    ctx.lineWidth = 2
+    ctx.beginPath()
+    ctx.moveTo(cx - 20, y + 20)
+    ctx.lineTo(cx + 20, y - 8)
+    ctx.moveTo(cx + 20, y + 20)
+    ctx.lineTo(cx - 20, y - 8)
+    ctx.stroke()
+    // Golden crown/laurel base
+    pxRect(ctx, cx - 16, y + 12, 32, 10, '#eab308')
+    pxRect(ctx, cx - 18, y + 6, 8, 8, '#facc15')
+    pxRect(ctx, cx - 4, y + 4, 8, 10, '#fde047')
+    pxRect(ctx, cx + 10, y + 6, 8, 8, '#facc15')
+    pxRect(ctx, cx - 5, y + 14, 10, 6, '#dc2626')
+  } else {
+    // Standard foundation & timber-stone wall frame
+    pxRect(ctx, x - 2, y + h - 10, w + 4, 10, '#57534e')
+    pxRect(ctx, x, y + h - 8, w, 6, '#78716c')
 
-  pxRect(ctx, x + 4, wallTop, 5, wallH, '#4a3222')
-  pxRect(ctx, x + w - 9, wallTop, 5, wallH, '#4a3222')
-  pxRect(ctx, x + 4, wallTop, w - 8, 4, '#4a3222')
+    const wallTop = y + Math.floor(h * 0.36)
+    const wallH = h - Math.floor(h * 0.36) - 8
+    pxRect(ctx, x + 4, wallTop, w - 8, wallH, wallColor)
+    // Dark outline & timber framing
+    pxRect(ctx, x + 4, wallTop, 5, wallH, '#4a3222')
+    pxRect(ctx, x + w - 9, wallTop, 5, wallH, '#4a3222')
+    pxRect(ctx, x + 4, wallTop, w - 8, 4, '#4a3222')
 
-  const roofH = Math.floor(h * 0.42)
-  pxRect(ctx, x - 4, y + roofH - 8, w + 8, 12, '#292524')
-  pxRect(ctx, x - 2, y + roofH - 12, w + 4, 14, roofColor)
-  pxRect(ctx, x + 6, y + roofH - 22, w - 12, 12, roofColor)
-  pxRect(ctx, x + 16, y + roofH - 30, w - 32, 10, roofColor)
-  pxRect(ctx, x + 18, y + roofH - 30, w - 36, 3, accentColor)
+    // Roof silhouette
+    const roofH = Math.floor(h * 0.4)
+    pxRect(ctx, x - 4, y + roofH - 6, w + 8, 10, '#292524')
+    pxRect(ctx, x - 2, y + roofH - 11, w + 4, 13, roofColor)
+    pxRect(ctx, x + 6, y + roofH - 21, w - 12, 12, roofColor)
+    pxRect(ctx, x + 16, y + roofH - 29, w - 32, 10, roofColor)
 
-  const doorW = 18
-  const doorH = 22
-  const doorX = x + Math.floor(w / 2 - doorW / 2)
-  const doorY = y + h - doorH - 8
-  pxRect(ctx, doorX - 2, doorY - 2, doorW + 4, doorH + 2, '#3b2416')
-  pxRect(ctx, doorX, doorY, doorW, doorH, occupiedCount > 0 ? '#f59e0b' : '#6b4226')
+    // Door & glowing windows
+    const doorW = 18
+    const doorH = 22
+    const doorX = Math.floor(cx - doorW / 2)
+    const doorY = y + h - doorH - 8
+    pxRect(ctx, doorX - 2, doorY - 2, doorW + 4, doorH + 2, '#3b2416')
+    pxRect(ctx, doorX, doorY, doorW, doorH, occupiedCount > 0 ? '#f59e0b' : '#78350f')
 
-  const winColor = isNight || occupiedCount > 0 ? '#fef08a' : '#38bdf8'
-  pxRect(ctx, x + 14, wallTop + 10, 12, 12, '#3b2416')
-  pxRect(ctx, x + 16, wallTop + 12, 8, 8, winColor)
-  pxRect(ctx, x + w - 26, wallTop + 10, 12, 12, '#3b2416')
-  pxRect(ctx, x + w - 24, wallTop + 12, 8, 8, winColor)
+    pxRect(ctx, x + 14, wallTop + 12, 12, 12, '#3b2416')
+    pxRect(ctx, x + 16, wallTop + 14, 8, 8, winColor)
+    pxRect(ctx, x + w - 26, wallTop + 12, 12, 12, '#3b2416')
+    pxRect(ctx, x + w - 24, wallTop + 14, 8, 8, winColor)
 
+    // === ICONIC PER-BUILDING LANDMARK DETAILS FROM REFERENCE IMAGE ===
+    if (bId === 'town_hall') {
+      // 마을회관: Big Round Clock Face on front gable + mint/orange tower!
+      pxRect(ctx, cx - 22, y - 8, 44, 34, '#d97706')
+      pxRect(ctx, cx - 18, y - 4, 36, 26, '#6ee7b7')
+      ctx.fillStyle = '#fefce8'
+      ctx.beginPath()
+      ctx.arc(cx, y + 10, 12, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.strokeStyle = '#3b2416'
+      ctx.lineWidth = 2
+      ctx.stroke()
+      // Moving clock hands
+      ctx.strokeStyle = '#1c1917'
+      ctx.lineWidth = 1.8
+      ctx.beginPath()
+      ctx.moveTo(cx, y + 10)
+      ctx.lineTo(cx, y + 3)
+      ctx.moveTo(cx, y + 10)
+      ctx.lineTo(cx + 6, y + 12)
+      ctx.stroke()
+    } else if (bId === 'inn') {
+      // 여관: 2F wooden balcony + iconic dark blue/purple 'INN' rooftop sign!
+      pxRect(ctx, x + 8, wallTop + 18, w - 16, 4, '#78350f')
+      for (let rx = x + 12; rx < x + w - 12; rx += 10) {
+        pxRect(ctx, rx, wallTop + 10, 3, 10, '#92400e')
+      }
+      pxRect(ctx, cx - 24, y - 14, 48, 22, '#312e81')
+      ctx.strokeStyle = '#fde047'
+      ctx.lineWidth = 1.5
+      ctx.strokeRect(cx - 23.5, y - 13.5, 47, 21)
+      ctx.fillStyle = '#fef08a'
+      ctx.font = 'bold 13px "Silkscreen", monospace'
+      ctx.textAlign = 'center'
+      ctx.fillText('INN', cx, y + 2)
+    } else if (bId === 'infirmary') {
+      // 치료소: Cobalt-blue roof + Big RED CROSS (+) + side bell tower!
+      pxRect(ctx, x - 4, y + 2, 20, 44, '#e2e8f0')
+      pxRect(ctx, x - 7, y - 8, 26, 14, '#4f46e5')
+      // Big bold red cross on white badge on roof
+      pxRect(ctx, cx - 12, y + 2, 24, 22, '#f8fafc')
+      pxRect(ctx, cx - 4, y + 5, 8, 16, '#ef4444')
+      pxRect(ctx, cx - 9, y + 9, 18, 8, '#ef4444')
+    } else if (bId === 'restaurant') {
+      // 레스토랑: Rooftop patio awning + iconic GREEN Fork & Knife sign!
+      pxRect(ctx, x + 10, wallTop + 2, w - 20, 7, '#b91c1c')
+      pxRect(ctx, cx + 8, y - 12, 30, 22, '#15803d')
+      ctx.strokeStyle = '#dcfce7'
+      ctx.lineWidth = 1.5
+      ctx.strokeRect(cx + 8.5, y - 11.5, 29, 21)
+      // Fork & knife pixels
+      pxRect(ctx, cx + 16, y - 8, 3, 14, '#ffffff')
+      pxRect(ctx, cx + 14, y - 8, 7, 4, '#ffffff')
+      pxRect(ctx, cx + 26, y - 8, 4, 14, '#ffffff')
+    } else if (bId === 'trading_post') {
+      // 거래소: Forest-green roof + Golden Balance Scale (⚖) sign on top!
+      pxRect(ctx, cx - 2, y - 14, 4, 18, '#facc15')
+      pxRect(ctx, cx - 16, y - 10, 32, 3, '#fde047')
+      pxRect(ctx, cx - 19, y - 7, 9, 6, '#eab308')
+      pxRect(ctx, cx + 10, y - 7, 9, 6, '#eab308')
+    } else if (bId === 'tavern') {
+      // 주점: Giant wooden oak beer barrel beside entrance + mug sign!
+      pxRect(ctx, x - 12, y + h - 32, 16, 22, '#92400e')
+      pxRect(ctx, x - 12, y + h - 26, 16, 3, '#57534e')
+      pxRect(ctx, x - 12, y + h - 16, 16, 3, '#57534e')
+      pxRect(ctx, cx - 10, y - 8, 20, 18, '#451a03')
+      pxRect(ctx, cx - 6, y - 4, 10, 11, '#f59e0b')
+      pxRect(ctx, cx - 6, y - 6, 10, 4, '#fefce8')
+    } else if (bId === 'forge') {
+      // 대장간: Smoking chimney + outdoor anvil + red/gold weapon crest!
+      pxRect(ctx, x + w - 22, y - 12, 12, 22, '#57534e')
+      const puff = (time * 18) % 24
+      ctx.fillStyle = `rgba(226, 232, 240, ${0.58 - (puff / 24) * 0.5})`
+      ctx.fillRect(x + w - 20 + Math.sin(time * 3) * 3, y - 16 - puff, 9, 9)
+      // Outdoor anvil
+      pxRect(ctx, x + w - 10, y + h - 20, 16, 8, '#3f3f46')
+      pxRect(ctx, x + w - 6, y + h - 12, 8, 6, '#27272a')
+      // Weapon emblem sign
+      pxRect(ctx, cx - 12, y - 4, 24, 18, '#7f1d1d')
+      pxRect(ctx, cx - 7, y + 2, 14, 5, '#fb923c')
+      pxRect(ctx, cx - 2, y - 2, 4, 13, '#fef08a')
+    } else if (bId === 'anvil') {
+      // 강화 제련소: Glowing cyan arcane forge furnace!
+      pxRect(ctx, x + 10, y - 10, 12, 20, '#334155')
+      const spark = 0.55 + Math.sin(time * 6) * 0.35
+      pxRect(ctx, cx - 14, y - 6, 28, 20, '#0f172a')
+      pxRect(ctx, cx - 10, y - 2, 20, 12, `rgba(56, 189, 248, ${spark})`)
+      pxRect(ctx, cx - 4, y, 8, 8, '#fef08a')
+    } else if (bId === 'academy') {
+      // 아카데미: Emerald roof + Orange/White shield crest + stone gargoyle pillars!
+      pxRect(ctx, cx - 10, y - 6, 20, 20, '#f8fafc')
+      pxRect(ctx, cx - 10, y - 6, 10, 10, '#f97316')
+      pxRect(ctx, cx, y + 4, 10, 10, '#f97316')
+      pxRect(ctx, x - 4, y + h - 26, 8, 18, '#94a3b8')
+      pxRect(ctx, x + w - 4, y + h - 26, 8, 18, '#94a3b8')
+    } else if (bId === 'training') {
+      // 수련장: Upright sword sign + outdoor spear & armor dummy!
+      pxRect(ctx, cx - 3, y - 16, 6, 24, '#e2e8f0')
+      pxRect(ctx, cx - 10, y + 2, 20, 4, '#f59e0b')
+      // Training dummy outside right
+      pxRect(ctx, x + w + 2, y + h - 26, 4, 20, '#78350f')
+      pxRect(ctx, x + w - 4, y + h - 22, 16, 6, '#94a3b8')
+    }
+  }
+
+  // Night warm lantern glow
   if (isNight) {
-    const grad = ctx.createRadialGradient(
-      x + w / 2,
-      y + h / 2,
-      8,
-      x + w / 2,
-      y + h / 2,
-      w * 0.85
-    )
-    grad.addColorStop(0, 'rgba(253, 224, 71, 0.22)')
+    const grad = ctx.createRadialGradient(cx, y + h / 2, 8, cx, y + h / 2, w * 0.85)
+    grad.addColorStop(0, 'rgba(253, 224, 71, 0.2)')
     grad.addColorStop(1, 'rgba(253, 224, 71, 0)')
     ctx.fillStyle = grad
     ctx.fillRect(x - w * 0.4, y - h * 0.3, w * 1.8, h * 1.6)
   }
 
-  if (bId === 'forge' || bId === 'restaurant' || bId === 'inn') {
-    pxRect(ctx, x + w - 20, y - 4, 10, 16, '#57534e')
-    const puff = (time * 18) % 24
-    ctx.fillStyle = `rgba(226, 232, 240, ${0.55 - (puff / 24) * 0.5})`
-    ctx.fillRect(x + w - 18 + Math.sin(time * 3) * 3, y - 8 - puff, 8, 8)
-  }
-
-  const cx = x + w / 2
-  const cy = y + 14
-  pxRect(ctx, cx - 10, cy - 8, 20, 16, '#1c1917')
-  pxRect(ctx, cx - 8, cy - 6, 16, 12, accentColor)
-  ctx.fillStyle = '#1c1917'
-  ctx.font = 'bold 10px "Silkscreen", monospace'
-  ctx.textAlign = 'center'
-  const iconChar: Record<BuildingId, string> = {
-    town_hall: 'W',
-    infirmary: '+',
-    restaurant: 'F',
-    tavern: 'B',
-    inn: 'Z',
-    trading_post: '$',
-    forge: 'A',
-    anvil: '^',
-    academy: 'S',
-    training: 'T',
-    sanctuary: '*',
-    dungeon_gate: 'D',
-    colosseum: 'C',
-  }
-  ctx.fillText(iconChar[bId], cx, cy + 4)
-
-  const plateW = Math.max(76, def.shortName.length * 13 + 32)
-  pxRect(ctx, cx - plateW / 2, y + h + 2, plateW, 18, 'rgba(20, 16, 13, 0.88)')
-  ctx.strokeStyle = '#785a3a'
+  // Crisp Building Nameplate (Original Korean Name)
+  const plateW = Math.max(82, def.shortName.length * 12 + 38)
+  pxRect(ctx, cx - plateW / 2, y + h + 2, plateW, 18, 'rgba(20, 16, 13, 0.9)')
+  ctx.strokeStyle = '#92704b'
   ctx.lineWidth = 1
   ctx.strokeRect(cx - plateW / 2 + 0.5, y + h + 2.5, plateW - 1, 17)
 
   ctx.fillStyle = '#fef3c7'
   ctx.font = 'bold 11px "Noto Sans KR", sans-serif'
+  ctx.textAlign = 'center'
   ctx.fillText(`${def.shortName} Lv.${level}`, cx, y + h + 15)
 
   if (occupiedCount > 0) {
@@ -426,24 +598,122 @@ function drawPixelMonster(ctx: CanvasRenderingContext2D, m: MonsterEntity) {
     ctx.stroke()
   }
 
-  if (m.spriteType === 'slime') {
+  if (m.isBoss) {
+    ctx.strokeStyle = 'rgba(239, 68, 68, 0.6)'
+    ctx.lineWidth = 3
+    ctx.beginPath()
+    ctx.ellipse(x, y + 6, 38, 16, 0, 0, Math.PI * 2)
+    ctx.stroke()
+
+    if (m.spriteType === 'boss_beholder') {
+      // 자이언트 비홀더: Floating giant purple orb with central glowing eye & eyestalks!
+      ctx.fillStyle = fill
+      ctx.beginPath()
+      ctx.arc(x, y - 20 * s + bob, 19 * s, 0, Math.PI * 2)
+      ctx.fill()
+      // Eyestalks
+      for (const ang of [-2.2, -1.5, -0.9, -0.3]) {
+        const ex = x + Math.cos(ang) * 26 * s
+        const ey = y - 20 * s + Math.sin(ang) * 24 * s + bob
+        ctx.strokeStyle = fill
+        ctx.lineWidth = 4
+        ctx.beginPath()
+        ctx.moveTo(x, y - 24 * s + bob)
+        ctx.lineTo(ex, ey)
+        ctx.stroke()
+        pxRect(ctx, ex - 3, ey - 3, 6, 6, acc)
+      }
+      // Giant central eye
+      ctx.fillStyle = '#f8fafc'
+      ctx.beginPath()
+      ctx.arc(x, y - 20 * s + bob, 9 * s, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.fillStyle = acc
+      ctx.beginPath()
+      ctx.arc(x, y - 20 * s + bob, 5 * s, 0, Math.PI * 2)
+      ctx.fill()
+      pxRect(ctx, x - 2 * s, y - 22 * s + bob, 4 * s, 4 * s, '#0f172a')
+    } else if (m.spriteType === 'boss_angel') {
+      // 가브리엘 / 우리엘: Six-winged radiant Archangel with golden halo & holy spear!
+      pxRect(ctx, x - 34 * s, y - 34 * s + bob, 22 * s, 14 * s, acc)
+      pxRect(ctx, x + 12 * s, y - 34 * s + bob, 22 * s, 14 * s, acc)
+      pxRect(ctx, x - 28 * s, y - 20 * s + bob, 16 * s, 12 * s, '#fef08a')
+      pxRect(ctx, x + 12 * s, y - 20 * s + bob, 16 * s, 12 * s, '#fef08a')
+      pxRect(ctx, x - 12 * s, y - 28 * s + bob, 24 * s, 28 * s, fill)
+      pxRect(ctx, x - 8 * s, y - 38 * s + bob, 16 * s, 12 * s, '#fde68a')
+      ctx.strokeStyle = '#facc15'
+      ctx.lineWidth = 3
+      ctx.beginPath()
+      ctx.ellipse(x, y - 43 * s + bob, 12 * s, 4 * s, 0, 0, Math.PI * 2)
+      ctx.stroke()
+      pxRect(ctx, x + 14 * s, y - 36 * s + bob, 4 * s, 38 * s, '#fde047')
+    } else if (m.spriteType === 'boss_dragon') {
+      // 블랙 드래곤: Huge dark bat-wings, horned head, glowing amber eyes!
+      pxRect(ctx, x - 36 * s, y - 32 * s + bob, 20 * s, 18 * s, '#27272a')
+      pxRect(ctx, x + 16 * s, y - 32 * s + bob, 20 * s, 18 * s, '#27272a')
+      pxRect(ctx, x - 16 * s, y - 28 * s + bob, 32 * s, 30 * s, fill)
+      pxRect(ctx, x - 12 * s, y - 40 * s + bob, 24 * s, 14 * s, fill)
+      pxRect(ctx, x - 16 * s, y - 46 * s + bob, 6 * s, 10 * s, acc)
+      pxRect(ctx, x + 10 * s, y - 46 * s + bob, 6 * s, 10 * s, acc)
+      pxRect(ctx, x - 7 * s, y - 35 * s + bob, 4 * s, 3 * s, '#f59e0b')
+      pxRect(ctx, x + 3 * s, y - 35 * s + bob, 4 * s, 3 * s, '#f59e0b')
+    } else if (m.spriteType === 'boss_baphomet' || m.spriteType === 'boss_balrog') {
+      // 바포메트 / 발록: Curved demonic horns, flaming aura & greatsword/staff!
+      pxRect(ctx, x - 28 * s, y - 30 * s + bob, 12 * s, 20 * s, acc)
+      pxRect(ctx, x + 16 * s, y - 30 * s + bob, 12 * s, 20 * s, acc)
+      pxRect(ctx, x - 17 * s, y - 28 * s + bob, 34 * s, 30 * s, fill)
+      pxRect(ctx, x - 12 * s, y - 39 * s + bob, 24 * s, 13 * s, fill)
+      pxRect(ctx, x - 20 * s, y - 46 * s + bob, 9 * s, 10 * s, '#fef08a')
+      pxRect(ctx, x + 11 * s, y - 46 * s + bob, 9 * s, 10 * s, '#fef08a')
+      pxRect(ctx, x - 7 * s, y - 34 * s + bob, 4 * s, 4 * s, '#fde047')
+      pxRect(ctx, x + 3 * s, y - 34 * s + bob, 4 * s, 4 * s, '#fde047')
+      pxRect(ctx, x + 18 * s, y - 34 * s + bob, 6 * s, 34 * s, '#fb923c')
+    } else {
+      // 타이탄 (Titan) / Giant Colossus
+      pxRect(ctx, x - 20 * s, y - 30 * s + bob, 40 * s, 32 * s, fill)
+      pxRect(ctx, x - 26 * s, y - 28 * s + bob, 10 * s, 22 * s, acc)
+      pxRect(ctx, x + 16 * s, y - 28 * s + bob, 10 * s, 22 * s, acc)
+      pxRect(ctx, x - 11 * s, y - 40 * s + bob, 22 * s, 12 * s, '#a8a29e')
+      pxRect(ctx, x - 6 * s, y - 36 * s + bob, 12 * s, 4 * s, '#fde047')
+    }
+  } else if (m.spriteType === 'slime') {
     pxRect(ctx, x - 11 * s, y - 10 * s + bob, 22 * s, 14 * s, fill)
     pxRect(ctx, x - 8 * s, y - 14 * s + bob, 16 * s, 6 * s, acc)
     pxRect(ctx, x - 5 * s, y - 8 * s + bob, 3 * s, 3 * s, '#1c1917')
     pxRect(ctx, x + 2 * s, y - 8 * s + bob, 3 * s, 3 * s, '#1c1917')
-  } else if (m.isBoss) {
-    ctx.strokeStyle = 'rgba(239, 68, 68, 0.55)'
-    ctx.lineWidth = 3
-    ctx.beginPath()
-    ctx.ellipse(x, y + 6, 36, 16, 0, 0, Math.PI * 2)
-    ctx.stroke()
-
-    pxRect(ctx, x - 18 * s, y - 28 * s + bob, 36 * s, 30 * s, fill)
-    pxRect(ctx, x - 24 * s, y - 34 * s + bob, 9 * s, 14 * s, acc)
-    pxRect(ctx, x + 15 * s, y - 34 * s + bob, 9 * s, 14 * s, acc)
-    pxRect(ctx, x - 9 * s, y - 21 * s + bob, 5 * s, 4 * s, '#fde047')
-    pxRect(ctx, x + 4 * s, y - 21 * s + bob, 5 * s, 4 * s, '#fde047')
-    pxRect(ctx, x + 16 * s, y - 22 * s + bob, 7 * s, 26 * s, '#d6d3d1')
+  } else if (m.spriteType === 'goblin') {
+    // 고블린: Pointy ears & dagger
+    pxRect(ctx, x - 7 * s, y - 15 * s + bob, 14 * s, 15 * s, fill)
+    pxRect(ctx, x - 11 * s, y - 22 * s + bob, 22 * s, 5 * s, fill)
+    pxRect(ctx, x - 6 * s, y - 23 * s + bob, 12 * s, 9 * s, fill)
+    pxRect(ctx, x - 4 * s, y - 20 * s + bob, 2 * s, 2 * s, '#fde047')
+    pxRect(ctx, x + 2 * s, y - 20 * s + bob, 2 * s, 2 * s, '#fde047')
+    pxRect(ctx, x + 7 * s, y - 14 * s + bob, 5 * s, 8 * s, '#d6d3d1')
+  } else if (m.spriteType === 'skeleton') {
+    // 스켈레톤 / 데스나이트: Ribcage & white skull
+    pxRect(ctx, x - 7 * s, y - 17 * s + bob, 14 * s, 17 * s, fill)
+    pxRect(ctx, x - 5 * s, y - 14 * s + bob, 10 * s, 2 * s, '#1c1917')
+    pxRect(ctx, x - 5 * s, y - 10 * s + bob, 10 * s, 2 * s, '#1c1917')
+    pxRect(ctx, x - 6 * s, y - 25 * s + bob, 12 * s, 9 * s, '#f8fafc')
+    pxRect(ctx, x - 4 * s, y - 22 * s + bob, 2.5 * s, 2.5 * s, acc)
+    pxRect(ctx, x + 1.5 * s, y - 22 * s + bob, 2.5 * s, 2.5 * s, acc)
+  } else if (m.spriteType === 'succubus') {
+    // 서큐버스 / 푸른 서큐버스: Bat wings & devil horns!
+    pxRect(ctx, x - 16 * s, y - 20 * s + bob, 9 * s, 10 * s, fill)
+    pxRect(ctx, x + 7 * s, y - 20 * s + bob, 9 * s, 10 * s, fill)
+    pxRect(ctx, x - 7 * s, y - 18 * s + bob, 14 * s, 18 * s, fill)
+    pxRect(ctx, x - 5 * s, y - 26 * s + bob, 10 * s, 9 * s, '#fde8d8')
+    pxRect(ctx, x - 7 * s, y - 30 * s + bob, 3 * s, 5 * s, acc)
+    pxRect(ctx, x + 4 * s, y - 30 * s + bob, 3 * s, 5 * s, acc)
+    pxRect(ctx, x - 3 * s, y - 23 * s + bob, 2 * s, 2 * s, acc)
+    pxRect(ctx, x + 1 * s, y - 23 * s + bob, 2 * s, 2 * s, acc)
+  } else if (m.spriteType === 'vampire') {
+    // 뱀파이어: High-collared dark cloak & red eyes!
+    pxRect(ctx, x - 11 * s, y - 21 * s + bob, 22 * s, 21 * s, fill)
+    pxRect(ctx, x - 7 * s, y - 25 * s + bob, 14 * s, 7 * s, acc)
+    pxRect(ctx, x - 5 * s, y - 25 * s + bob, 10 * s, 8 * s, '#e2e8f0')
+    pxRect(ctx, x - 3 * s, y - 22 * s + bob, 2 * s, 2 * s, '#ef4444')
+    pxRect(ctx, x + 1 * s, y - 22 * s + bob, 2 * s, 2 * s, '#ef4444')
   } else if (m.spriteType === 'golem' || m.spriteType === 'orc') {
     pxRect(ctx, x - 12 * s, y - 22 * s + bob, 24 * s, 24 * s, fill)
     pxRect(ctx, x - 9 * s, y - 26 * s + bob, 18 * s, 8 * s, acc)
@@ -454,14 +724,15 @@ function drawPixelMonster(ctx: CanvasRenderingContext2D, m: MonsterEntity) {
     pxRect(ctx, x + 8 * s, y - 18 * s + bob, 8 * s, 8 * s, acc)
     pxRect(ctx, x + 11 * s, y - 16 * s + bob, 2 * s, 2 * s, '#ef4444')
   } else {
+    // Imp / Gargoyle / Zombie / Demon
     pxRect(ctx, x - 8 * s, y - 18 * s + bob, 16 * s, 18 * s, fill)
     pxRect(ctx, x - 6 * s, y - 25 * s + bob, 12 * s, 9 * s, acc)
     pxRect(ctx, x - 4 * s, y - 22 * s + bob, 2 * s, 2 * s, '#ef4444')
     pxRect(ctx, x + 2 * s, y - 22 * s + bob, 2 * s, 2 * s, '#ef4444')
   }
 
-  const barW = m.isBoss ? 76 : m.isElite ? 38 : 28
-  const barY = m.isBoss ? y - 38 * s - 12 : y - 28 * s - 6
+  const barW = m.isBoss ? 84 : m.isElite ? 38 : 28
+  const barY = m.isBoss ? y - 48 * s - 8 : y - 28 * s - 6
   const ratio = Math.max(0, Math.min(1, m.hp / Math.max(1, m.maxHp)))
   pxRect(ctx, x - barW / 2, barY, barW, m.isBoss ? 7 : 4, '#1c1917')
   pxRect(
@@ -559,8 +830,8 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
   onClickBossArena,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
-  // Frame Top Town + West Entrance Gate + Boss Arena + upper Hunting Zones on launch!
-  const cameraRef = useRef({ x: 1090, y: 545, zoom: 0.72 })
+  // Frame Top Town + North 헌터 대기소 + Boss Arena + upper Hunting Zones on launch!
+  const cameraRef = useRef({ x: 1120, y: 460, zoom: 0.72 })
   const dragRef = useRef({
     dragging: false,
     moved: false,
@@ -625,7 +896,7 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
       if (keysRef.current['d'] || keysRef.current['arrowright']) cameraRef.current.x += panSpeed
 
       cameraRef.current.x = Math.max(180, Math.min(WORLD_WIDTH - 180, cameraRef.current.x))
-      cameraRef.current.y = Math.max(140, Math.min(WORLD_HEIGHT - 140, cameraRef.current.y))
+      cameraRef.current.y = Math.max(120, Math.min(WORLD_HEIGHT - 140, cameraRef.current.y))
 
       const cam = cameraRef.current
       const vw = rect.width
@@ -650,29 +921,31 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         }
       }
 
-      // 2. Cobblestone West Entrance Road (where new hunters walk in!) & South Expedition Roads
-      // West Entrance Road into Town
-      pxRect(ctx, 0, ENTRANCE_GATE.roadY - 26, TOWN_BOUNDS.x + 20, 52, '#625444')
-      ctx.fillStyle = '#756654'
-      for (let rx = 12; rx < TOWN_BOUNDS.x - 8; rx += 28) {
-        ctx.fillRect(rx, ENTRANCE_GATE.roadY - 18, 18, 14)
-        ctx.fillRect(rx + 10, ENTRANCE_GATE.roadY + 4, 18, 14)
+      // 2. North Waterfall Pond (left of 헌터 대기소, matching reference screenshot!) & South Expedition Roads
+      pxRect(ctx, 500, 12, 390, 148, '#1e3a5f')
+      ctx.fillStyle = '#2563eb'
+      for (let wy = 24; wy < 140; wy += 24) {
+        const shift = Math.sin(timeSec * 2.5 + wy * 0.1) * 8
+        ctx.fillRect(540 + shift, wy, 120, 6)
+        ctx.fillRect(710 - shift, wy + 8, 110, 5)
       }
-      // Wooden road fence posts along entrance approach
-      for (let fx = 40; fx < TOWN_BOUNDS.x - 24; fx += 64) {
-        pxRect(ctx, fx, ENTRANCE_GATE.roadY - 34, 6, 10, '#5c3c24')
-        pxRect(ctx, fx, ENTRANCE_GATE.roadY + 26, 6, 10, '#5c3c24')
+      // Animated waterfall cascade into the pond
+      pxRect(ctx, 640, 0, 48, 92, '#38bdf8')
+      const foam = (timeSec * 45) % 18
+      ctx.fillStyle = '#e0f2fe'
+      for (let fy = 4; fy < 88; fy += 18) {
+        ctx.fillRect(646, fy + foam * 0.6, 36, 5)
       }
 
       // South Expedition Main Road from Town South Gate down to all 5 Zones & Boss Arena
       ctx.fillStyle = '#6b533b'
       ctx.fillRect(SOUTH_GATE_POS.x - 26, SOUTH_GATE_POS.y - 10, 52, 860) // Main North-South road
-      ctx.fillRect(420, 902, 1140, 44) // Crossroad connecting Zone 1, South Gate, Boss Arena & Zone 3
-      ctx.fillRect(398, 902, 44, 170) // Branch down to Zone 1
-      ctx.fillRect(1768, 990, 44, 90) // Branch from Boss Arena down to Zone 3
-      ctx.fillRect(720, 1520, 800, 44) // Lower crossroad connecting Zone 4 & Zone 5
-      ctx.fillRect(700, 1520, 44, 100) // Down to Zone 4
-      ctx.fillRect(1498, 1520, 44, 100) // Down to Zone 5
+      ctx.fillRect(420, 922, 1140, 44) // Crossroad connecting Zone 1, South Gate, Boss Arena & Zone 3
+      ctx.fillRect(398, 922, 44, 170) // Branch down to Zone 1
+      ctx.fillRect(1768, 1010, 44, 90) // Branch from Boss Arena down to Zone 3
+      ctx.fillRect(720, 1540, 800, 44) // Lower crossroad connecting Zone 4 & Zone 5
+      ctx.fillRect(700, 1540, 44, 100) // Down to Zone 4
+      ctx.fillRect(1498, 1540, 44, 100) // Down to Zone 5
 
       // 3. All 5 Hunting Zones (Below Town!)
       const diff = DIFFICULTIES[state.difficultyIndex] ?? DIFFICULTIES[0]
@@ -767,86 +1040,150 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
       ctx.ellipse(BOSS_ARENA.spawnX, BOSS_ARENA.spawnY, 90, 42, 0, 0, Math.PI * 2)
       ctx.stroke()
 
-      pxRect(ctx, BOSS_ARENA.spawnX - 165, BOSS_ARENA.y - 24, 330, 22, 'rgba(28, 12, 14, 0.94)')
-      ctx.strokeStyle = state.bossRaidActive ? '#f87171' : '#b91c1c'
-      ctx.lineWidth = 1.5
-      ctx.strokeRect(BOSS_ARENA.spawnX - 165, BOSS_ARENA.y - 24, 330, 22)
-      ctx.fillStyle = '#fca5a5'
-      ctx.font = 'bold 12px "Noto Sans KR", sans-serif'
-      ctx.textAlign = 'center'
-      ctx.fillText(
-        state.bossRaidActive
-          ? '🔥 필드 보스 레이드 진행 중! 🔥'
-          : `🔥 필드 보스 제단 · ${diff.boss.name} (클릭)`,
-        BOSS_ARENA.spawnX,
-        BOSS_ARENA.y - 9
-      )
+      if (!state.bossRaidActive) {
+        pxRect(ctx, BOSS_ARENA.spawnX - 165, BOSS_ARENA.y - 24, 330, 22, 'rgba(28, 12, 14, 0.94)')
+        ctx.strokeStyle = '#b91c1c'
+        ctx.lineWidth = 1.5
+        ctx.strokeRect(BOSS_ARENA.spawnX - 165, BOSS_ARENA.y - 24, 330, 22)
+        ctx.fillStyle = '#fca5a5'
+        ctx.font = 'bold 12px "Noto Sans KR", sans-serif'
+        ctx.textAlign = 'center'
+        ctx.fillText(`🔥 필드 보스 제단 · ${diff.boss.name} (클릭)`, BOSS_ARENA.spawnX, BOSS_ARENA.y - 9)
+      }
 
-      // 5. Top Town Plaza
-      pxRect(ctx, TOWN_BOUNDS.x, TOWN_BOUNDS.y, TOWN_BOUNDS.w, TOWN_BOUNDS.h, '#52473b')
-      ctx.fillStyle = '#5e5245'
-      for (let cx = TOWN_BOUNDS.x + 12; cx < TOWN_BOUNDS.x + TOWN_BOUNDS.w - 12; cx += 32) {
-        for (let cy = TOWN_BOUNDS.y + 12; cy < TOWN_BOUNDS.y + TOWN_BOUNDS.h - 12; cy += 32) {
-          if (((cx + cy) & 32) === 0) ctx.fillRect(cx, cy, 26, 26)
+      // 5. Top Town Plaza (Authentic warm dirt + cobblestone tile paths + dark stone rampart walls matching image.png!)
+      pxRect(ctx, TOWN_BOUNDS.x, TOWN_BOUNDS.y, TOWN_BOUNDS.w, TOWN_BOUNDS.h, '#6d5844')
+      // Subtle warm earthen texture
+      ctx.fillStyle = '#78624d'
+      for (let cx = TOWN_BOUNDS.x + 14; cx < TOWN_BOUNDS.x + TOWN_BOUNDS.w - 14; cx += 40) {
+        for (let cy = TOWN_BOUNDS.y + 14; cy < TOWN_BOUNDS.y + TOWN_BOUNDS.h - 14; cy += 40) {
+          if (((cx + cy) & 32) === 0) ctx.fillRect(cx, cy, 24, 24)
         }
       }
-      ctx.strokeStyle = '#3b281c'
-      ctx.lineWidth = 8
-      ctx.strokeRect(TOWN_BOUNDS.x, TOWN_BOUNDS.y, TOWN_BOUNDS.w, TOWN_BOUNDS.h)
-      ctx.strokeStyle = '#855c3c'
-      ctx.lineWidth = 3
-      ctx.strokeRect(TOWN_BOUNDS.x, TOWN_BOUNDS.y, TOWN_BOUNDS.w, TOWN_BOUNDS.h)
 
-      // Town Top Banner
-      pxRect(ctx, TOWN_BOUNDS.x + TOWN_BOUNDS.w / 2 - 115, TOWN_BOUNDS.y - 26, 230, 22, 'rgba(22, 16, 12, 0.92)')
-      ctx.strokeStyle = '#d97706'
-      ctx.lineWidth = 1.5
-      ctx.strokeRect(TOWN_BOUNDS.x + TOWN_BOUNDS.w / 2 - 115, TOWN_BOUNDS.y - 26, 230, 22)
-      ctx.fillStyle = '#fef08a'
-      ctx.font = 'bold 12px "Noto Sans KR", sans-serif'
-      ctx.textAlign = 'center'
-      ctx.fillText(`🏰 ${state.townName} (최상단 안전구역)`, TOWN_BOUNDS.x + TOWN_BOUNDS.w / 2, TOWN_BOUNDS.y - 11)
+      // Authentic grey cobblestone footpaths connecting all Town buildings (like image.png!)
+      const drawCobbleStrip = (x1: number, y1: number, w: number, h: number) => {
+        pxRect(ctx, x1, y1, w, h, '#8b8378')
+        ctx.fillStyle = '#a39b90'
+        for (let sx = x1 + 4; sx < x1 + w - 8; sx += 16) {
+          for (let sy = y1 + 4; sy < y1 + h - 8; sy += 14) {
+            ctx.fillRect(sx + ((sy / 14) % 2 === 0 ? 0 : 4), sy, 10, 8)
+          }
+        }
+      }
+      drawCobbleStrip(TOWN_BOUNDS.x + 56, 338, TOWN_BOUNDS.w - 112, 34) // Upper town avenue
+      drawCobbleStrip(TOWN_BOUNDS.x + 56, 526, TOWN_BOUNDS.w - 112, 34) // Middle town avenue
+      drawCobbleStrip(TOWN_BOUNDS.x + 56, 730, TOWN_BOUNDS.w - 112, 34) // Lower town avenue
+      drawCobbleStrip(1096, TOWN_BOUNDS.y + 6, 48, TOWN_BOUNDS.h - 12) // Central North-South stone boulevard
 
-      // South Expedition Gate (cut into bottom Town wall)
-      pxRect(ctx, SOUTH_GATE_POS.x - 42, SOUTH_GATE_POS.y - 10, 84, 20, '#6b533b')
-      pxRect(ctx, SOUTH_GATE_POS.x - 54, SOUTH_GATE_POS.y - 18, 14, 34, '#78716c')
-      pxRect(ctx, SOUTH_GATE_POS.x + 40, SOUTH_GATE_POS.y - 18, 14, 34, '#78716c')
-      pxRect(ctx, SOUTH_GATE_POS.x - 58, SOUTH_GATE_POS.y + 18, 116, 18, 'rgba(20, 16, 12, 0.88)')
+      // Dark-grey stone castle rampart walls around Town (matching image.png bottom wall!)
+      ctx.strokeStyle = '#27272a'
+      ctx.lineWidth = 12
+      ctx.strokeRect(TOWN_BOUNDS.x, TOWN_BOUNDS.y, TOWN_BOUNDS.w, TOWN_BOUNDS.h)
+      ctx.strokeStyle = '#52525b'
+      ctx.lineWidth = 6
+      ctx.strokeRect(TOWN_BOUNDS.x, TOWN_BOUNDS.y, TOWN_BOUNDS.w, TOWN_BOUNDS.h)
+      // Crenellations along bottom castle parapet
+      for (let bx = TOWN_BOUNDS.x + 12; bx < TOWN_BOUNDS.x + TOWN_BOUNDS.w - 18; bx += 36) {
+        if (Math.abs(bx - SOUTH_GATE_POS.x) < 62) continue
+        pxRect(ctx, bx, TOWN_BOUNDS.y + TOWN_BOUNDS.h - 8, 20, 12, '#71717a')
+      }
+
+      // Stone Knight Statue in center of Town square (seen in image.png between 거래소/레스토랑/치료소!)
+      {
+        const stX = 1045
+        const stY = 395
+        pxRect(ctx, stX - 14, stY + 8, 28, 12, '#52525b')
+        pxRect(ctx, stX - 10, stY - 14, 20, 22, '#94a3b8')
+        pxRect(ctx, stX - 7, stY - 24, 14, 11, '#cbd5e1')
+        pxRect(ctx, stX - 4, stY - 20, 8, 3, '#1e293b')
+        pxRect(ctx, stX + 10, stY - 16, 4, 24, '#e2e8f0')
+      }
+
+      // Cute ambient white Town Chickens ('꼬꼬', iconic in image.png!)
+      for (let ci = 0; ci < 3; ci++) {
+        const chX = 960 + ci * 155 + Math.sin(timeSec * 0.9 + ci * 2.1) * 22
+        const chY = 552 + Math.cos(timeSec * 0.7 + ci * 1.4) * 8
+        const hop = Math.abs(Math.sin(timeSec * 5 + ci)) * 2
+        pxRect(ctx, chX - 4, chY - 5 - hop, 8, 6, '#f8fafc')
+        pxRect(ctx, chX + 2, chY - 8 - hop, 4, 4, '#f8fafc')
+        pxRect(ctx, chX + 5, chY - 7 - hop, 2, 2, '#f97316')
+        pxRect(ctx, chX + 2, chY - 10 - hop, 3, 2, '#ef4444')
+      }
+
+      // South Expedition Gate (cut into bottom Town castle wall)
+      pxRect(ctx, SOUTH_GATE_POS.x - 42, SOUTH_GATE_POS.y - 10, 84, 22, '#8b8378')
+      pxRect(ctx, SOUTH_GATE_POS.x - 56, SOUTH_GATE_POS.y - 18, 16, 36, '#52525b')
+      pxRect(ctx, SOUTH_GATE_POS.x + 40, SOUTH_GATE_POS.y - 18, 16, 36, '#52525b')
+      pxRect(ctx, SOUTH_GATE_POS.x - 62, SOUTH_GATE_POS.y + 18, 124, 18, 'rgba(20, 16, 12, 0.9)')
       ctx.fillStyle = '#fde68a'
       ctx.font = 'bold 10px "Noto Sans KR", sans-serif'
       ctx.textAlign = 'center'
       ctx.fillText('▼ 사냥터 출정 남문 ▼', SOUTH_GATE_POS.x, SOUTH_GATE_POS.y + 31)
 
-      // West Town Entrance Gate (Archway where visiting hunters arrive!)
-      pxRect(ctx, ENTRANCE_GATE.gateX - 10, ENTRANCE_GATE.gateY - 30, 20, 60, '#625444')
-      pxRect(ctx, ENTRANCE_GATE.gateX - 16, ENTRANCE_GATE.gateY - 46, 32, 18, '#78716c')
-      pxRect(ctx, ENTRANCE_GATE.gateX - 16, ENTRANCE_GATE.gateY + 28, 32, 18, '#78716c')
-      pxRect(ctx, ENTRANCE_GATE.gateX - 18, ENTRANCE_GATE.gateY - 52, 36, 8, '#a8a29e')
-      // Flickering entrance torches
-      const torchGlow = Math.sin(timeSec * 12) > 0 ? '#facc15' : '#f97316'
-      pxRect(ctx, ENTRANCE_GATE.gateX - 10, ENTRANCE_GATE.gateY - 44, 6, 8, torchGlow)
-      pxRect(ctx, ENTRANCE_GATE.gateX - 10, ENTRANCE_GATE.gateY + 34, 6, 8, torchGlow)
+      // 5B. DEDICATED NORTH '헌터 대기소' (Hunter Waiting Hall — matching image.png top entrance!)
+      {
+        const wh = HUNTER_WAITING_HALL
+        // Stone approach road from north forest cliff into 헌터 대기소
+        drawCobbleStrip(820, 0, 96, 130)
+        // Waiting Hall stone courtyard floor
+        pxRect(ctx, wh.x, wh.y, wh.w, wh.h, '#4a433d')
+        ctx.fillStyle = '#5c544d'
+        for (let wx = wh.x + 12; wx < wh.x + wh.w - 12; wx += 32) {
+          ctx.fillRect(wx, wh.y + 14, 22, 80)
+        }
+        ctx.strokeStyle = '#a16207'
+        ctx.lineWidth = 3
+        ctx.strokeRect(wh.x, wh.y, wh.w, wh.h)
 
-      // Waiting lane signboard & live arrival countdown
-      const activeWaitCount = state.waitingHunters.filter((w) => w.status !== 'walking_out').length
-      const nextSec = Math.ceil(state.waitingNextSpawnSec ?? 0)
-      pxRect(ctx, 250, ENTRANCE_GATE.roadY - 76, 252, 38, 'rgba(24, 18, 13, 0.92)')
-      ctx.strokeStyle = activeWaitCount > 0 ? '#facc15' : '#a16207'
-      ctx.lineWidth = 2
-      ctx.strokeRect(250, ENTRANCE_GATE.roadY - 76, 252, 38)
-      ctx.fillStyle = '#fef08a'
-      ctx.font = 'bold 12px "Noto Sans KR", sans-serif'
-      ctx.textAlign = 'center'
-      ctx.fillText(`🚪 마을 입구 · 방문 헌터 (${activeWaitCount}/${MAX_WAITING_QUEUE})`, 376, ENTRANCE_GATE.roadY - 59)
-      ctx.fillStyle = activeWaitCount >= MAX_WAITING_QUEUE ? '#fb923c' : '#86efac'
-      ctx.font = '10px "Noto Sans KR", sans-serif'
-      ctx.fillText(
-        activeWaitCount >= MAX_WAITING_QUEUE
-          ? '대기열 가득 참! 클릭하여 영입/거절'
-          : `다음 헌터 도착까지 ${nextSec}초 · 클릭하여 영입`,
-        376,
-        ENTRANCE_GATE.roadY - 44
-      )
+        // Timber shelter roof at back of 헌터 대기소
+        pxRect(ctx, wh.x + 12, wh.y + 4, wh.w - 24, 26, '#78350f')
+        pxRect(ctx, wh.x + 18, wh.y + 8, wh.w - 36, 16, '#92400e')
+        // 5 waiting stall markers on the stone floor
+        for (let si = 0; si < MAX_WAITING_QUEUE; si++) {
+          const sxPos = 1005 + si * 56
+          pxRect(ctx, sxPos - 14, 134, 28, 8, 'rgba(250, 204, 21, 0.22)')
+        }
+
+        // Twin Flaming Stone Braziers flanking the 헌터 대기소 entrance archway (like image.png!)
+        const flame = Math.sin(timeSec * 12) > 0 ? '#fde047' : '#f97316'
+        for (const bx of [wh.x + 28, wh.x + wh.w - 28]) {
+          pxRect(ctx, bx - 10, wh.y + wh.h - 28, 20, 24, '#52525b')
+          pxRect(ctx, bx - 12, wh.y + wh.h - 32, 24, 6, '#71717a')
+          pxRect(ctx, bx - 7, wh.y + wh.h - 42, 14, 11, '#ea580c')
+          pxRect(ctx, bx - 4, wh.y + wh.h - 46, 8, 9, flame)
+        }
+
+        // Open Stone Archway connecting 헌터 대기소 down into Town Plaza
+        pxRect(ctx, wh.gateX - 42, wh.gateY - 10, 84, 22, '#8b8378')
+        pxRect(ctx, wh.gateX - 56, wh.gateY - 18, 16, 30, '#71717a')
+        pxRect(ctx, wh.gateX + 40, wh.gateY - 18, 16, 30, '#71717a')
+
+        // Live Signboard above 헌터 대기소
+        const activeWaitCount = state.waitingHunters.filter((w) => w.status !== 'walking_out').length
+        const nextSec = Math.ceil(state.waitingNextSpawnSec ?? 0)
+        pxRect(ctx, wh.x + 56, wh.y - 26, wh.w - 112, 34, 'rgba(22, 16, 12, 0.95)')
+        ctx.strokeStyle = activeWaitCount > 0 ? '#facc15' : '#a16207'
+        ctx.lineWidth = 2
+        ctx.strokeRect(wh.x + 56, wh.y - 26, wh.w - 112, 34)
+        ctx.fillStyle = '#fef08a'
+        ctx.font = 'bold 12px "Noto Sans KR", sans-serif'
+        ctx.textAlign = 'center'
+        ctx.fillText(
+          `🏛️ 헌터 대기소 (${activeWaitCount}/${MAX_WAITING_QUEUE}명 대기중)`,
+          wh.gateX,
+          wh.y - 11
+        )
+        ctx.fillStyle = activeWaitCount >= MAX_WAITING_QUEUE ? '#fb923c' : '#86efac'
+        ctx.font = '10px "Noto Sans KR", sans-serif'
+        ctx.fillText(
+          activeWaitCount >= MAX_WAITING_QUEUE
+            ? '대기소 만석! 클릭하여 영입/거절'
+            : `다음 헌터 방문까지 ${nextSec}초 · 클릭하여 영입`,
+          wh.gateX,
+          wh.y + 3
+        )
+      }
 
       for (const tree of WORLD_PROPS) drawPixelTree(ctx, tree)
 
@@ -981,9 +1318,14 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         TOWN_BOUNDS.w * sx,
         TOWN_BOUNDS.h * sy
       )
-      // Entrance road & gate dot
+      // North 헌터 대기소 on minimap
       ctx.fillStyle = '#facc15'
-      ctx.fillRect(mmX + 4, mmY + ENTRANCE_GATE.roadY * sy - 1.5, ENTRANCE_GATE.gateX * sx - 4, 3)
+      ctx.fillRect(
+        mmX + HUNTER_WAITING_HALL.x * sx,
+        mmY + HUNTER_WAITING_HALL.y * sy,
+        HUNTER_WAITING_HALL.w * sx,
+        HUNTER_WAITING_HALL.h * sy
+      )
 
       for (const z of HUNTING_ZONE_LIST) {
         const unlocked = isZoneUnlocked(z.id, state.difficultyIndex)
@@ -1091,12 +1433,12 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
       }
     }
 
-    // 2. Click Town Entrance Gate / signboard area
+    // 2. Click North 헌터 대기소 (Hunter Waiting Hall) / signboard area
     if (
-      wx >= 230 &&
-      wx <= ENTRANCE_GATE.gateX + 24 &&
-      wy >= ENTRANCE_GATE.roadY - 82 &&
-      wy <= ENTRANCE_GATE.roadY + 48
+      wx >= HUNTER_WAITING_HALL.x &&
+      wx <= HUNTER_WAITING_HALL.x + HUNTER_WAITING_HALL.w &&
+      wy >= HUNTER_WAITING_HALL.y - 30 &&
+      wy <= HUNTER_WAITING_HALL.y + HUNTER_WAITING_HALL.h + 10
     ) {
       onClickWaitingGate()
       return
