@@ -1,0 +1,678 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  Award,
+  Building2,
+  Coins,
+  FastForward,
+  Flame,
+  Gem,
+  Hammer,
+  Moon,
+  Pause,
+  Play,
+  ScrollText,
+  Skull,
+  Sliders,
+  Sparkles,
+  Sun,
+  Swords,
+  UserPlus,
+  Users,
+  Volume2,
+  VolumeX,
+} from 'lucide-react'
+import { sfx } from './audio/sfx'
+import { WorldCanvas } from './canvas/WorldCanvas'
+import { DungeonColosseumModal } from './components/DungeonColosseumModal'
+import { ForgeModal } from './components/ForgeModal'
+import { HuntBossModal } from './components/HuntBossModal'
+import { HuntersModal } from './components/HuntersModal'
+import { QuestSettingsModal } from './components/QuestSettingsModal'
+import { RecruitModal } from './components/RecruitModal'
+import { TownModal } from './components/TownModal'
+import { DIFFICULTIES, MAIN_QUESTS } from './data/combat'
+import { HUNTER_CLASSES, HUNTER_RANK_META } from './data/hunters'
+import { BOSS_ARENA, BUILDINGS, getMaxHunterCapacity } from './data/world'
+import {
+  advanceHunterClass,
+  assignHunterZone,
+  banishHunter,
+  buyScrollWithGems,
+  changeDifficulty,
+  claimQuestAction,
+  claimRepeatableBounty,
+  craftItemAction,
+  dismissWaitingHunter,
+  enhanceItemAction,
+  equipItemAction,
+  isQuestCompleted,
+  recruitWaitingHunter,
+  reincarnateHunter,
+  rerollHunterTrait,
+  runColosseumMatch,
+  runDungeonFloor,
+  sandboxAction,
+  sellEquipmentAction,
+  summonFieldBoss,
+  summonWithScroll,
+  unequipItemAction,
+  upgradeBuilding,
+  upgradeHunterSkill,
+} from './engine/actions'
+import { computeHunterStats } from './engine/hunterFactory'
+import { createInitialGameState, tickSimulation } from './engine/simulation'
+import {
+  clearSavedGame,
+  loadSavedGame,
+  parseGameState,
+  saveGameState,
+} from './storage/saveManager'
+import type { BuildingId, GameState } from './types/game'
+
+type ModalKind =
+  | null
+  | 'town'
+  | 'hunters'
+  | 'recruit'
+  | 'forge'
+  | 'enhance'
+  | 'hunt'
+  | 'dungeon'
+  | 'colosseum'
+  | 'quests'
+  | 'settings'
+
+interface ToastMsg {
+  id: number
+  text: string
+  isError?: boolean
+}
+
+export function App() {
+  const stateRef = useRef<GameState>(createInitialGameState())
+  const [, setRenderTick] = useState(0)
+  const [loaded, setLoaded] = useState(false)
+  const [activeModal, setActiveModal] = useState<ModalKind>(null)
+  const [focusedBuildingId, setFocusedBuildingId] = useState<BuildingId | null>(null)
+  const [selectedHunterId, setSelectedHunterId] = useState<string | null>(null)
+  const [cameraFocus, setCameraFocus] = useState<{ x: number; y: number; nonce: number } | null>(
+    null
+  )
+  const [toasts, setToasts] = useState<ToastMsg[]>([])
+
+  const forceUi = useCallback(() => setRenderTick((t) => (t + 1) % 1000000), [])
+
+  const pushToast = useCallback((text: string, isError = false) => {
+    const id = Date.now() + Math.random()
+    setToasts((prev) => [...prev.slice(-3), { id, text, isError }])
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id))
+    }, 2800)
+  }, [])
+
+  // Load saved game on boot
+  useEffect(() => {
+    loadSavedGame().then((saved) => {
+      stateRef.current = saved
+      sfx.enabled = saved.soundEnabled
+      setLoaded(true)
+      forceUi()
+    })
+  }, [forceUi])
+
+  // Real-time Simulation Loop & Throttled UI Sync & Auto-Save
+  useEffect(() => {
+    if (!loaded) return
+    let rafId = 0
+    let lastTime = performance.now()
+    let uiSyncAccum = 0
+    let saveAccum = 0
+
+    const simEvents = {
+      onHit: () => sfx.playHit(),
+      onCrit: () => sfx.playCrit(),
+      onKill: () => sfx.playKill(),
+      onCoin: () => sfx.playCoin(),
+      onLevelUp: () => sfx.playLevelUp(),
+      onBossDefeated: () => sfx.playBossWin(),
+    }
+
+    const loop = (now: number) => {
+      const dt = Math.min(0.1, (now - lastTime) / 1000)
+      lastTime = now
+
+      tickSimulation(stateRef.current, dt, simEvents)
+
+      uiSyncAccum += dt
+      if (uiSyncAccum >= 0.22) {
+        uiSyncAccum = 0
+        forceUi()
+      }
+
+      saveAccum += dt
+      if (saveAccum >= 8) {
+        saveAccum = 0
+        saveGameState(stateRef.current)
+      }
+
+      rafId = requestAnimationFrame(loop)
+    }
+
+    rafId = requestAnimationFrame(loop)
+    const onUnload = () => {
+      saveGameState(stateRef.current)
+    }
+    window.addEventListener('beforeunload', onUnload)
+    return () => {
+      cancelAnimationFrame(rafId)
+      window.removeEventListener('beforeunload', onUnload)
+    }
+  }, [loaded, forceUi])
+
+  const runAction = (res: { ok: boolean; message: string }, playSound?: () => void) => {
+    if (res.ok) {
+      playSound?.()
+      pushToast(res.message, false)
+    } else {
+      pushToast(res.message, true)
+    }
+    saveGameState(stateRef.current)
+    forceUi()
+  }
+
+  const focusCamera = (x: number, y: number) => {
+    setCameraFocus({ x, y, nonce: Date.now() })
+  }
+
+  const state = stateRef.current
+  const curDiff = DIFFICULTIES[state.difficultyIndex] ?? DIFFICULTIES[0]
+  const maxHunters = getMaxHunterCapacity(state.buildings.town_hall.level)
+  const isNight = Math.sin(state.dayTime * Math.PI * 2 - Math.PI * 0.5) * -1 > 0.35
+
+  const activeBoss = state.activeBossId
+    ? state.monsters.find((m) => m.id === state.activeBossId)
+    : undefined
+
+  const claimableMainQuests = MAIN_QUESTS.filter(
+    (q) => !state.questsClaimed[q.id] && isQuestCompleted(state, q.id)
+  ).length
+  const repClaimed = state.repeatableClaimCount['hunt_50'] ?? 0
+  const repReady = state.stats.totalKills >= (repClaimed + 1) * 50
+  const totalQuestBadge = claimableMainQuests + (repReady ? 1 : 0)
+
+  const selectedHunter = selectedHunterId
+    ? state.hunters.find((h) => h.id === selectedHunterId)
+    : undefined
+
+  const handleSelectBuildingOnMap = (id: BuildingId) => {
+    setFocusedBuildingId(id)
+    if (id === 'forge' && state.buildings.forge.level > 0) {
+      setActiveModal('forge')
+    } else if (id === 'anvil' && state.buildings.anvil.level > 0) {
+      setActiveModal('enhance')
+    } else if (id === 'dungeon_gate' && state.buildings.dungeon_gate.level > 0) {
+      setActiveModal('dungeon')
+    } else if (id === 'colosseum' && state.buildings.colosseum.level > 0) {
+      setActiveModal('colosseum')
+    } else {
+      setActiveModal('town')
+    }
+  }
+
+  return (
+    <main className="app-shell">
+      {/* Live 2D Pixel-Art Town & Hunting Grounds World Canvas */}
+      <WorldCanvas
+        stateRef={stateRef}
+        selectedHunterId={selectedHunterId}
+        cameraFocusTarget={cameraFocus}
+        onSelectBuilding={handleSelectBuildingOnMap}
+        onSelectHunter={(id) => setSelectedHunterId(id)}
+        onClickWaitingGate={() => setActiveModal('recruit')}
+      />
+
+      {/* Top Resource & Controls HUD */}
+      <header className="top-hud wood-box">
+        <div className="hud-group">
+          <div className="town-badge">
+            <h1 className="town-title">{state.townName}</h1>
+            <button
+              className="diff-pill"
+              style={{ color: curDiff.color }}
+              title="클릭하여 난이도 승급 확인"
+              onClick={() => setActiveModal('hunt')}
+            >
+              {curDiff.name}
+            </button>
+            <span className="res-chip" style={{ padding: '2px 7px' }}>
+              {isNight ? <Moon size={12} color="#93c5fd" /> : <Sun size={12} color="#fde047" />}
+              DAY {state.dayCount}
+            </span>
+          </div>
+
+          <span className="res-chip" title="마을 골드">
+            <Coins size={13} color="#facc15" /> {Math.floor(state.townGold).toLocaleString()}
+          </span>
+          <span className="res-chip" title="보석 (초대장·성격 변경)">
+            <Gem size={13} color="#38bdf8" /> {state.gems.toLocaleString()}
+          </span>
+          <span className="res-chip" title="강화석">
+            <Sparkles size={13} color="#a5f3fc" /> {state.enhanceStones}
+          </span>
+          <span
+            className="res-chip"
+            style={{ cursor: 'pointer' }}
+            title="필드 보스 뿔피리 (클릭하여 소환)"
+            onClick={() => setActiveModal('hunt')}
+          >
+            <Flame size={13} color="#f97316" /> {state.bossHorns}
+            <span className="sub">({state.bossHornFragments}/10)</span>
+          </span>
+          <span className="res-chip" title="헌터 정원">
+            <Users size={13} color="#86efac" /> {state.hunters.length}/{maxHunters}
+          </span>
+        </div>
+
+        <div className="speed-controls">
+          {([0, 1, 2, 4] as const).map((spd) => (
+            <button
+              key={spd}
+              className={`icon-btn ${state.gameSpeed === spd ? 'active' : ''}`}
+              title={spd === 0 ? '일시정지' : `${spd}배속`}
+              onClick={() => {
+                stateRef.current.gameSpeed = spd
+                forceUi()
+              }}
+            >
+              {spd === 0 ? <Pause size={12} /> : spd === 1 ? <Play size={12} /> : <FastForward size={12} />}
+              {spd === 0 ? '정지' : `${spd}x`}
+            </button>
+          ))}
+          <button
+            className="icon-btn"
+            title="사운드 켜기/끄기"
+            onClick={() => {
+              stateRef.current.soundEnabled = !stateRef.current.soundEnabled
+              sfx.enabled = stateRef.current.soundEnabled
+              forceUi()
+            }}
+          >
+            {state.soundEnabled ? <Volume2 size={13} /> : <VolumeX size={13} />}
+          </button>
+          <button
+            className="icon-btn"
+            title="마을 중앙으로 카메라 이동"
+            onClick={() => focusCamera(BUILDINGS.town_hall.doorX, 660)}
+          >
+            중앙
+          </button>
+        </div>
+      </header>
+
+      {/* Active Boss Raid HP Alert Bar */}
+      {activeBoss && (
+        <div
+          className="boss-banner"
+          onClick={() => focusCamera(activeBoss.x, activeBoss.y)}
+          title="클릭하여 보스 위치로 이동"
+        >
+          <div className="boss-banner-head">
+            <span className="row">
+              <Skull size={14} color="#f87171" /> {activeBoss.name}
+            </span>
+            <span>
+              {Math.max(0, Math.round(activeBoss.hp)).toLocaleString()} /{' '}
+              {activeBoss.maxHp.toLocaleString()}
+            </span>
+          </div>
+          <div className="boss-hp-track">
+            <div
+              className="boss-hp-fill"
+              style={{ width: `${Math.max(0, (activeBoss.hp / activeBoss.maxHp) * 100)}%` }}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Left Quick Overlay: Bounty Progress + Selected Hunter Inspector */}
+      <aside className="left-overlay">
+        <div
+          className="wood-box quest-chip"
+          onClick={() => setActiveModal('quests')}
+        >
+          <div className="row-between">
+            <strong style={{ color: '#fde047', fontSize: 12 }}>
+              {repReady ? '★ 현상금 보상 수령 가능!' : '솔로 보석 현상금'}
+            </strong>
+            {totalQuestBadge > 0 && (
+              <span className="grade-badge" style={{ color: '#4ade80' }}>
+                +{totalQuestBadge}
+              </span>
+            )}
+          </div>
+          <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>
+            몬스터 처치 {state.stats.totalKills.toLocaleString()} / {((repClaimed + 1) * 50).toLocaleString()}
+          </div>
+        </div>
+
+        {selectedHunter && (
+          <div className="wood-box hunter-mini-card col">
+            <div className="row-between">
+              <div className="row" style={{ gap: 5 }}>
+                <span
+                  className="grade-badge"
+                  style={{ color: HUNTER_RANK_META[selectedHunter.rank].color }}
+                >
+                  {HUNTER_RANK_META[selectedHunter.rank].label}
+                </span>
+                <strong>{selectedHunter.name}</strong>
+              </div>
+              <button
+                className="icon-btn"
+                style={{ padding: '1px 5px' }}
+                onClick={() => setSelectedHunterId(null)}
+              >
+                ×
+              </button>
+            </div>
+            <div className="muted" style={{ fontSize: 11 }}>
+              Lv.{selectedHunter.level} {selectedHunter.advancementName} · 전투력{' '}
+              {computeHunterStats(selectedHunter, state).combatPower.toLocaleString()}
+            </div>
+            <div className="col" style={{ gap: 4 }}>
+              <div className="bar-row">
+                <span style={{ width: 32 }}>HP</span>
+                <div className="bar-track">
+                  <div
+                    className="bar-fill"
+                    style={{
+                      width: `${(selectedHunter.hp / Math.max(1, selectedHunter.maxHp)) * 100}%`,
+                      background: '#4ade80',
+                    }}
+                  />
+                </div>
+              </div>
+              <div className="bar-row">
+                <span style={{ width: 32 }}>만복</span>
+                <div className="bar-track">
+                  <div
+                    className="bar-fill"
+                    style={{ width: `${selectedHunter.satiety}%`, background: '#fb923c' }}
+                  />
+                </div>
+              </div>
+              <div className="bar-row">
+                <span style={{ width: 32 }}>기분</span>
+                <div className="bar-track">
+                  <div
+                    className="bar-fill"
+                    style={{ width: `${selectedHunter.mood}%`, background: '#facc15' }}
+                  />
+                </div>
+              </div>
+              <div className="bar-row">
+                <span style={{ width: 32 }}>기력</span>
+                <div className="bar-track">
+                  <div
+                    className="bar-fill"
+                    style={{ width: `${selectedHunter.stamina}%`, background: '#38bdf8' }}
+                  />
+                </div>
+              </div>
+            </div>
+            <button
+              className="btn btn-sm btn-gold"
+              onClick={() => setActiveModal('hunters')}
+            >
+              상세 정보 / 장비 / 스킬
+            </button>
+          </div>
+        )}
+      </aside>
+
+      {/* Bottom Authentic Action Dock */}
+      <nav className="bottom-dock wood-box" aria-label="게임 관리 메뉴">
+        <button
+          id="nav-town"
+          className={`dock-btn ${activeModal === 'town' ? 'active' : ''}`}
+          onClick={() => {
+            setFocusedBuildingId(null)
+            setActiveModal('town')
+          }}
+        >
+          <Building2 size={18} color="#fde047" />
+          <span>마을/건설</span>
+        </button>
+
+        <button
+          id="nav-hunters"
+          className={`dock-btn ${activeModal === 'hunters' ? 'active' : ''}`}
+          onClick={() => setActiveModal('hunters')}
+        >
+          <Users size={18} color="#86efac" />
+          <span>헌터 관리</span>
+        </button>
+
+        <button
+          id="nav-recruit"
+          className={`dock-btn ${activeModal === 'recruit' ? 'active' : ''}`}
+          onClick={() => setActiveModal('recruit')}
+        >
+          <UserPlus size={18} color="#38bdf8" />
+          <span>영입/소환</span>
+          {state.waitingHunters.length > 0 && (
+            <span className="dock-badge">{state.waitingHunters.length}</span>
+          )}
+        </button>
+
+        <button
+          id="nav-forge"
+          className={`dock-btn ${activeModal === 'forge' || activeModal === 'enhance' ? 'active' : ''}`}
+          onClick={() => setActiveModal('forge')}
+        >
+          <Hammer size={18} color="#fb923c" />
+          <span>대장간/강화</span>
+        </button>
+
+        <button
+          id="nav-hunt"
+          className={`dock-btn ${activeModal === 'hunt' ? 'active' : ''}`}
+          onClick={() => setActiveModal('hunt')}
+        >
+          <Swords size={18} color="#f87171" />
+          <span>사냥/보스</span>
+          {state.bossHorns > 0 && !state.bossRaidActive && (
+            <span className="dock-badge">{state.bossHorns}</span>
+          )}
+        </button>
+
+        <button
+          id="nav-dungeon"
+          className={`dock-btn ${activeModal === 'dungeon' || activeModal === 'colosseum' ? 'active' : ''}`}
+          onClick={() => setActiveModal('dungeon')}
+        >
+          <Award size={18} color="#facc15" />
+          <span>던전/콜로</span>
+        </button>
+
+        <button
+          id="nav-quests"
+          className={`dock-btn ${activeModal === 'quests' ? 'active' : ''}`}
+          onClick={() => setActiveModal('quests')}
+        >
+          <ScrollText size={18} color="#fde68a" />
+          <span>퀘스트</span>
+          {totalQuestBadge > 0 && <span className="dock-badge">{totalQuestBadge}</span>}
+        </button>
+
+        <button
+          id="nav-settings"
+          className={`dock-btn ${activeModal === 'settings' ? 'active' : ''}`}
+          onClick={() => setActiveModal('settings')}
+        >
+          <Sliders size={18} color="#d6d3d1" />
+          <span>솔로/치트</span>
+        </button>
+      </nav>
+
+      {/* Toast Stack */}
+      <div className="toast-stack">
+        {toasts.map((t) => (
+          <div key={t.id} className={`toast-item ${t.isError ? 'error' : ''}`}>
+            {t.text}
+          </div>
+        ))}
+      </div>
+
+      {/* Active Modals */}
+      {activeModal === 'town' && (
+        <TownModal
+          state={state}
+          focusedBuildingId={focusedBuildingId}
+          onUpgrade={(id) => runAction(upgradeBuilding(stateRef.current, id), () => sfx.playAnvil(true))}
+          onFocusCamera={focusCamera}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {activeModal === 'hunters' && (
+        <HuntersModal
+          state={state}
+          initialHunterId={selectedHunterId}
+          onAssignZone={(hid, zid) => runAction(assignHunterZone(stateRef.current, hid, zid))}
+          onEquipItem={(hid, itemId) => runAction(equipItemAction(stateRef.current, hid, itemId), () => sfx.playAnvil(true))}
+          onUnequipItem={(hid, slot) => runAction(unequipItemAction(stateRef.current, hid, slot))}
+          onUpgradeSkill={(hid, sk) => runAction(upgradeHunterSkill(stateRef.current, hid, sk), () => sfx.playLevelUp())}
+          onAdvanceClass={(hid, br) => runAction(advanceHunterClass(stateRef.current, hid, br), () => sfx.playBossWin())}
+          onReincarnate={(hid) => runAction(reincarnateHunter(stateRef.current, hid), () => sfx.playBossWin())}
+          onRerollTrait={(hid) => runAction(rerollHunterTrait(stateRef.current, hid), () => sfx.playSummon())}
+          onBanish={(hid) => {
+            runAction(banishHunter(stateRef.current, hid))
+            if (selectedHunterId === hid) setSelectedHunterId(null)
+          }}
+          onFocusCamera={focusCamera}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {activeModal === 'recruit' && (
+        <RecruitModal
+          state={state}
+          onRecruit={(wid) => runAction(recruitWaitingHunter(stateRef.current, wid), () => sfx.playLevelUp())}
+          onDismiss={(wid) => runAction(dismissWaitingHunter(stateRef.current, wid))}
+          onSummon={(st, cnt) => runAction(summonWithScroll(stateRef.current, st, cnt), () => sfx.playSummon())}
+          onBuyScroll={(st, qty) => runAction(buyScrollWithGems(stateRef.current, st, qty), () => sfx.playCoin())}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {(activeModal === 'forge' || activeModal === 'enhance') && (
+        <ForgeModal
+          state={state}
+          initialTab={activeModal === 'enhance' ? 'enhance' : 'craft'}
+          onCraft={(slot, tier, cls) =>
+            runAction(craftItemAction(stateRef.current, slot, tier, cls), () => sfx.playAnvil(true))
+          }
+          onEnhance={(itemId, useB) => {
+            const res = enhanceItemAction(stateRef.current, itemId, useB)
+            runAction(res, () => sfx.playAnvil(res.ok))
+          }}
+          onEquip={(hid, itemId) =>
+            runAction(equipItemAction(stateRef.current, hid, itemId), () => sfx.playCoin())
+          }
+          onSell={(itemId) => runAction(sellEquipmentAction(stateRef.current, itemId), () => sfx.playCoin())}
+          onToggleAutoEquip={() => {
+            stateRef.current.autoEquipBetter = !stateRef.current.autoEquipBetter
+            forceUi()
+          }}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {activeModal === 'hunt' && (
+        <HuntBossModal
+          state={state}
+          onAssignZone={(hid, zid) => runAction(assignHunterZone(stateRef.current, hid, zid))}
+          onSummonBoss={() => runAction(summonFieldBoss(stateRef.current), () => sfx.playBossSpawn())}
+          onChangeDifficulty={(idx) =>
+            runAction(changeDifficulty(stateRef.current, idx), () => sfx.playBossWin())
+          }
+          onFocusCamera={focusCamera}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {(activeModal === 'dungeon' || activeModal === 'colosseum') && (
+        <DungeonColosseumModal
+          state={state}
+          initialTab={activeModal}
+          onTogglePartyMember={(mode, hid) => {
+            const list =
+              mode === 'dungeon'
+                ? stateRef.current.dungeon.currentPartyIds
+                : stateRef.current.colosseum.partyIds
+            if (list.includes(hid)) {
+              const next = list.filter((id) => id !== hid)
+              if (mode === 'dungeon') stateRef.current.dungeon.currentPartyIds = next
+              else stateRef.current.colosseum.partyIds = next
+            } else if (list.length < 5) {
+              list.push(hid)
+            } else {
+              pushToast('파티는 최대 5명까지 편성할 수 있습니다.', true)
+            }
+            forceUi()
+          }}
+          onRunDungeon={(floor) => {
+            const res = runDungeonFloor(stateRef.current, floor)
+            runAction(res, () => (res.ok ? sfx.playBossWin() : sfx.playAnvil(false)))
+          }}
+          onRunColosseum={() => {
+            const res = runColosseumMatch(stateRef.current)
+            runAction(res, () => (res.ok ? sfx.playBossWin() : sfx.playAnvil(false)))
+          }}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {(activeModal === 'quests' || activeModal === 'settings') && (
+        <QuestSettingsModal
+          state={state}
+          initialTab={activeModal}
+          onClaimQuest={(qid) => runAction(claimQuestAction(stateRef.current, qid), () => sfx.playLevelUp())}
+          onClaimRepeatable={() => runAction(claimRepeatableBounty(stateRef.current), () => sfx.playLevelUp())}
+          onSandbox={(kind) => runAction(sandboxAction(stateRef.current, kind), () => sfx.playSummon())}
+          onImportSave={(json) => {
+            const parsed = parseGameState(json)
+            if (!parsed) {
+              pushToast('올바른 세이브 JSON 형식이 아닙니다.', true)
+              return
+            }
+            stateRef.current = parsed
+            saveGameState(parsed)
+            pushToast('세이브 데이터를 성공적으로 불러왔습니다!')
+            forceUi()
+          }}
+          onResetSave={() => {
+            clearSavedGame()
+            stateRef.current = createInitialGameState()
+            saveGameState(stateRef.current)
+            setSelectedHunterId(null)
+            pushToast('새 마을을 시작했습니다!')
+            focusCamera(BOSS_ARENA.spawnX, 660)
+            forceUi()
+          }}
+          onRenameTown={(name) => {
+            if (!name.trim()) return
+            stateRef.current.townName = name.trim()
+            saveGameState(stateRef.current)
+            pushToast('마을 이름을 변경했습니다!')
+            forceUi()
+          }}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+    </main>
+  )
+}
+
+export default App
