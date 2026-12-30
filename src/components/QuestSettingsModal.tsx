@@ -35,6 +35,7 @@ interface QuestSettingsModalProps {
       | 'unlock_torment'
       | 'spawn_gunner'
       | 'spawn_dark_knight'
+      | 'endgame_pack'
   ) => void
   onImportSave: (json: string) => void
   onResetSave: () => void
@@ -352,6 +353,9 @@ export const QuestSettingsModal: React.FC<QuestSettingsModalProps> = ({
                     </button>
                     <button className="btn btn-sm btn-gold" onClick={() => onSandbox('unlock_torment')}>
                       고행 & 5대 사냥터 즉시 해금
+                    </button>
+                    <button className="btn btn-sm btn-red" onClick={() => onSandbox('endgame_pack')}>
+                      +v2.0 엔드게임 종합 패키지
                     </button>
                     <button className="btn btn-sm btn-green" onClick={() => onSandbox('heal_all')}>
                       전 헌터 완전 회복

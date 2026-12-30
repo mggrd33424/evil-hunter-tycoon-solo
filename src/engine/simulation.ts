@@ -1,4 +1,5 @@
 import { ALL_MATERIALS, DIFFICULTIES, EQUIP_SLOT_LIST } from '../data/combat'
+import { createInitialBounties, getTodayEvent } from '../data/endgame'
 import { HUNTER_CLASSES, TRAIT_MAP, getMaxHunterLevel } from '../data/hunters'
 import {
   BOSS_ARENA,
@@ -21,6 +22,7 @@ import type {
   ProjectileEntity,
 } from '../types/game'
 import { createInitialServerEcosystem, getPlayerGuildBuffs, tickAiServer } from './aiServer'
+import { tickDarkWorldExpeditions } from './endgameActions'
 import {
   computeHunterStats,
   craftEquipment,
@@ -199,27 +201,97 @@ export function createInitialGameState(): GameState {
   }
 
   return {
-    version: 2,
+    version: 3,
     townName: '새벽의 헌터 마을',
     difficultyIndex: 0,
     highestDifficultyUnlocked: 0,
     dayTime: 0.28,
     dayCount: 1,
-    townGold: 1500,
-    gems: 300,
-    enhanceStones: 20,
-    blessingStones: 4,
+    townGold: 2200,
+    gems: 360,
+    enhanceStones: 24,
+    blessingStones: 5,
     bossHorns: 1,
     bossHornFragments: 3,
     traitPotions: 3,
-    darkSouls: 0,
+    darkSouls: 20,
     paragonSeals: 0,
+    phoenixFeathers: 12,
+    sacredStones: 6,
+    shiningSacredStones: 1,
+    chaosSouls: 20,
+    awakeningStones: 2,
+    engraveStones: 2,
+    techBooks: 10,
+    shinyEggs: 2,
+    petGrowthStones: 4,
+    runeInventory: {
+      atk: 1,
+      aspd: 1,
+      crit: 0,
+      eva: 0,
+      lifesteal: 0,
+      dmg_red: 1,
+      boss: 0,
+      skill: 0,
+    },
     soulMastery: {
       atkLvl: 0,
       defHpLvl: 0,
       xpLvl: 0,
       goldLvl: 0,
       dropLvl: 0,
+    },
+    townBuffs: {
+      bank: 0,
+      fountainHp: 0,
+      fountainDef: 0,
+      monumentAtk: 0,
+      monumentCrit: 0,
+      libraryDrop: 0,
+    },
+    bounties: createInitialBounties(),
+    merchant: {
+      lastRefreshDay: 1,
+      boughtToday: {},
+    },
+    demonCastle: {
+      frontYardStage: 0,
+      frontYardMilestonesClaimed: [],
+      molarStage: 1,
+      wisdomStage: 1,
+      creatures: {
+        hellhound: { id: 'hellhound', unlocked: false, level: 0 },
+        gargoyle: { id: 'gargoyle', unlocked: false, level: 0 },
+        lich_pet: { id: 'lich_pet', unlocked: false, level: 0 },
+        bone_dragon: { id: 'bone_dragon', unlocked: false, level: 0 },
+      },
+      lastLog: ['마왕성 앞뜰과 사천왕(어금니 · 사랑니)에 도전하여 벨트·룬·혼돈의 영혼을 획득하세요!'],
+    },
+    darkWorld: {
+      activeExpeditions: [],
+      totalCompleted: 0,
+      lastLog: ['다크월드 탐험대를 파견하여 신성의 돌, 비법서, 각성석, 펫 성장석을 수급하세요!'],
+    },
+    ranch: {
+      pets: [],
+      ridingGear: [],
+      corruptedStage: 0,
+      soulCrystals: 10,
+      partyIds: hunters.slice(0, 3).map((h) => h.id),
+      lastLog: ['반짝이는 알로 탈것 펫을 소환하고 타락한 목장 30단계에서 편자·안장·고삐를 파밍하세요!'],
+    },
+    outpost: {
+      highestStage: 0,
+      guardianTowerLvl: 1,
+      ascensionTowerLvl: 1,
+      spiritTowerLvl: 1,
+      soulsStored: 0,
+      memoryFragments: 0,
+      tokens: 0,
+      defenderIds: hunters.slice(0, 2).map((h) => h.id),
+      dealerIds: hunters.slice(2, 4).map((h) => h.id),
+      lastLog: ['2라인 탱커와 수호·승급·정령 타워로 전초기지를 지켜내세요! (Lv.11 타워 화력 급증)'],
     },
     scrolls: {
       normal: 3,
@@ -457,7 +529,13 @@ function handleMonsterDeath(
   killer.kills += 1
   state.stats.totalKills += 1
   const guildBuffs = getPlayerGuildBuffs(state)
-  const goldMult = (1 + (state.soulMastery?.goldLvl ?? 0) * 0.03) * (1 + guildBuffs.goldPct / 100)
+  const bankMult = 1 + (state.townBuffs?.bank ?? 0) * 0.06
+  const rankGoldMult = killer.rank === 'ultimate' ? 1.3 : killer.rank === 'legendary' ? 1.2 : 1.0
+  const goldMult =
+    (1 + (state.soulMastery?.goldLvl ?? 0) * 0.03) *
+    (1 + guildBuffs.goldPct / 100) *
+    bankMult *
+    rankGoldMult
   const earnedGold = Math.round(monster.goldReward * goldMult)
   killer.gold += earnedGold
   const townBounty = Math.round(earnedGold * 0.4)
@@ -466,9 +544,21 @@ function handleMonsterDeath(
 
   awardHunterXp(killer, monster.xpReward, state, events)
 
-  const dropBonus = (state.soulMastery?.dropLvl ?? 0) * 0.02 + (killer.reincarnations >= 15 ? 0.1 : 0)
-  const dropQty = monster.isBoss ? 5 : 1 + (Math.random() < 0.28 + dropBonus ? 1 : 0)
-  killer.bag[monster.dropMaterialId] = (killer.bag[monster.dropMaterialId] ?? 0) + dropQty
+  const dayEv = getTodayEvent(state.dayCount)
+  const libDrop = (state.townBuffs?.libraryDrop ?? 0) * 0.03
+  const rankMatMult = killer.rank === 'ultimate' ? 2 : killer.rank === 'legendary' ? 1.5 : 1
+  const dropBonus = (state.soulMastery?.dropLvl ?? 0) * 0.02 + libDrop + (killer.reincarnations >= 15 ? 0.1 : 0)
+  const baseDrop = monster.isBoss ? 5 : 1 + (Math.random() < 0.28 + dropBonus ? 1 : 0)
+  const dropQty = Math.max(1, Math.round(baseDrop * dayEv.dropMult * rankMatMult))
+
+  const killerStats = computeHunterStats(killer, state)
+  if (killerStats.hasGuardCaptainNecklace) {
+    // Authentic Guard Captain's Necklace: materials go straight into Town Storage!
+    state.materials[monster.dropMaterialId] =
+      (state.materials[monster.dropMaterialId] ?? 0) + dropQty
+  } else {
+    killer.bag[monster.dropMaterialId] = (killer.bag[monster.dropMaterialId] ?? 0) + dropQty
+  }
 
   if (!monster.isBoss) {
     const zoneDef = HUNTING_ZONES[monster.zoneId as HuntingZoneId]
@@ -659,8 +749,9 @@ export function tickSimulation(state: GameState, rawDt: number, events?: SimEven
   const dt = Math.min(0.12, rawDt) * state.gameSpeed
   state.stats.playTimeSeconds += dt
 
-  // Advance 1,000 AI Players & 40 Guilds Macro Server Simulation!
+  // Advance 1,000 AI Players & 40 Guilds + Dark World Expeditions!
   tickAiServer(state, dt)
+  tickDarkWorldExpeditions(state, dt)
 
   // Day/night progression (~95s per in-game day at 1x)
   const prevDay = state.dayTime

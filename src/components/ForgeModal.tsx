@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { Coins, Flame, Hammer, ShieldCheck, Sparkles, Trash2 } from 'lucide-react'
+import { Coins, Crown, Flame, Hammer, RefreshCw, ShieldCheck, Sparkles, Trash2 } from 'lucide-react'
 import {
   BONUS_STAT_META,
   CLASS_WEAPON_NAMES,
@@ -9,14 +9,33 @@ import {
   RARITY_META,
   getEnhanceRule,
 } from '../data/combat'
+import {
+  IMPROVEMENT_META,
+  RUNE_LIST,
+  RUNE_META,
+  UNIQUE_BLUEPRINTS,
+  getTodayEvent,
+} from '../data/endgame'
 import { HUNTER_CLASSES, HUNTER_CLASS_LIST } from '../data/hunters'
-import type { EquipSlot, GameState, HunterClass } from '../types/game'
+import { hasSwindlerInTown } from '../engine/endgameActions'
+import type {
+  EquipSlot,
+  EquipmentImprovement,
+  GameState,
+  HunterClass,
+  RuneType,
+} from '../types/game'
 
 interface ForgeModalProps {
   state: GameState
   initialTab?: 'craft' | 'enhance'
   onCraft: (slot: EquipSlot, tierIndex: number, targetClass?: HunterClass) => void
   onEnhance: (itemId: string, useBlessing: boolean) => void
+  onSacredEnhance: (itemId: string) => void
+  onImprove: (itemId: string, target: EquipmentImprovement) => void
+  onSocketRune: (itemId: string, rune: RuneType) => void
+  onInheritCube: (donorId: string, targetId: string) => void
+  onCraftUnique: (blueprintId: string) => void
   onEquip: (hunterId: string, itemId: string) => void
   onSell: (itemId: string) => void
   onToggleAutoEquip: () => void
@@ -28,23 +47,32 @@ export const ForgeModal: React.FC<ForgeModalProps> = ({
   initialTab = 'craft',
   onCraft,
   onEnhance,
+  onSacredEnhance,
+  onImprove,
+  onSocketRune,
+  onInheritCube,
+  onCraftUnique,
   onEquip,
   onSell,
   onToggleAutoEquip,
   onClose,
 }) => {
-  const [tab, setTab] = useState<'craft' | 'enhance'>(initialTab)
+  const [tab, setTab] = useState<'craft' | 'enhance' | 'cube' | 'unique'>(initialTab)
   const [tierIndex, setTierIndex] = useState<number>(state.difficultyIndex)
   const [weaponClass, setWeaponClass] = useState<HunterClass>('berserker')
   const [selectedItemId, setSelectedItemId] = useState<string>(
     state.equipmentInventory[0]?.id ?? ''
   )
   const [useBlessing, setUseBlessing] = useState<boolean>(false)
+  const [donorId, setDonorId] = useState<string>('')
+  const [targetId, setTargetId] = useState<string>('')
 
   const diff = DIFFICULTIES[tierIndex] ?? DIFFICULTIES[0]
   const selectedItem =
     state.equipmentInventory.find((e) => e.id === selectedItemId) ??
     state.equipmentInventory[0]
+  const dayEv = getTodayEvent(state.dayCount)
+  const swindler = hasSwindlerInTown(state)
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -52,18 +80,17 @@ export const ForgeModal: React.FC<ForgeModalProps> = ({
         <div className="modal-header">
           <div className="modal-title">
             <Hammer size={18} />
-            <span>대장간 & 강화소</span>
+            <span>대장간 · 신성강화 · 룬 · 카오스 큐브 · 유니크</span>
           </div>
-          <div className="row">
+          <div className="row" style={{ flexWrap: 'wrap' }}>
             <span className="res-chip">
-              <Coins size={13} color="#facc15" /> {state.townGold.toLocaleString()}G
+              <Coins size={13} color="#facc15" /> {Math.floor(state.townGold).toLocaleString()}G
             </span>
             <span className="res-chip">
               <Sparkles size={13} color="#38bdf8" /> 강화석 {state.enhanceStones}
             </span>
-            <span className="res-chip">
-              <ShieldCheck size={13} color="#fde047" /> 축복석 {state.blessingStones}
-            </span>
+            <span className="res-chip">신성돌 {state.sacredStones} / 빛신성 {state.shiningSacredStones}</span>
+            <span className="res-chip">혼돈영혼 {state.chaosSouls}</span>
             <button className="modal-close" onClick={onClose}>
               닫기
             </button>
@@ -77,13 +104,25 @@ export const ForgeModal: React.FC<ForgeModalProps> = ({
                 className={`tab-btn ${tab === 'craft' ? 'active' : ''}`}
                 onClick={() => setTab('craft')}
               >
-                장비 제작 (대장간 Lv.{state.buildings.forge.level})
+                일반 제작 (8부위)
               </button>
               <button
                 className={`tab-btn ${tab === 'enhance' ? 'active' : ''}`}
                 onClick={() => setTab('enhance')}
               >
-                장비 보관함 & 강화 (+20) ({state.equipmentInventory.length}개)
+                강화 · 신성(+5) · 개량 · 룬 ({state.equipmentInventory.length})
+              </button>
+              <button
+                className={`tab-btn ${tab === 'cube' ? 'active' : ''}`}
+                onClick={() => setTab('cube')}
+              >
+                카오스 큐브 계승
+              </button>
+              <button
+                className={`tab-btn ${tab === 'unique' ? 'active' : ''}`}
+                onClick={() => setTab('unique')}
+              >
+                유니크 & 특수 무기
               </button>
             </div>
             <label className="row" style={{ fontSize: 11, cursor: 'pointer' }}>
@@ -98,7 +137,6 @@ export const ForgeModal: React.FC<ForgeModalProps> = ({
 
           {tab === 'craft' && (
             <div className="col" style={{ gap: 10 }}>
-              {/* Difficulty Tier Selector */}
               <div className="card col">
                 <div className="row-between" style={{ flexWrap: 'wrap' }}>
                   <strong>제작 티어 선택</strong>
@@ -118,7 +156,6 @@ export const ForgeModal: React.FC<ForgeModalProps> = ({
                     })}
                   </div>
                 </div>
-                {/* Tier Materials Display */}
                 <div className="row" style={{ flexWrap: 'wrap', marginTop: 4 }}>
                   {diff.materials.map((m) => (
                     <span key={m.id} className="res-chip">
@@ -129,9 +166,8 @@ export const ForgeModal: React.FC<ForgeModalProps> = ({
                 </div>
               </div>
 
-              {/* Weapon Class Selector */}
               <div className="row" style={{ flexWrap: 'wrap' }}>
-                <span className="muted" style={{ fontSize: 12 }}>무기 제작 직업 지정:</span>
+                <span className="muted" style={{ fontSize: 12 }}>무기 제작 직업 (6직업):</span>
                 {HUNTER_CLASS_LIST.map((cls) => (
                   <button
                     key={cls}
@@ -143,7 +179,6 @@ export const ForgeModal: React.FC<ForgeModalProps> = ({
                 ))}
               </div>
 
-              {/* 7 Equipment Slot Recipes */}
               <div className="grid-3">
                 {EQUIP_SLOT_LIST.map((slot) => {
                   const def = EQUIP_SLOTS[slot]
@@ -167,8 +202,8 @@ export const ForgeModal: React.FC<ForgeModalProps> = ({
                   return (
                     <div key={slot} className="card col">
                       <strong style={{ color: diff.color, fontSize: 13 }}>{label}</strong>
-                      <div className="muted" style={{ fontSize: 11 }}>
-                        {def.atkWeight > 0 && `기본 공 ~${Math.round(def.atkWeight * diff.equipBaseScale)} `}
+                      <div className="muted" style={{ fontSize: 10 }}>
+                        {def.atkWeight > 0 && `공 ~${Math.round(def.atkWeight * diff.equipBaseScale)} `}
                         {def.defWeight > 0 && `방 ~${Math.round(def.defWeight * diff.equipBaseScale)} `}
                         {def.hpWeight > 0 && `체 ~${Math.round(def.hpWeight * diff.equipBaseScale)}`}
                       </div>
@@ -204,11 +239,10 @@ export const ForgeModal: React.FC<ForgeModalProps> = ({
 
           {tab === 'enhance' && (
             <div className="split-layout">
-              {/* Equipment Inventory List */}
-              <div className="col" style={{ maxHeight: 460, overflowY: 'auto', paddingRight: 4 }}>
+              <div className="col" style={{ maxHeight: 470, overflowY: 'auto', paddingRight: 4 }}>
                 {state.equipmentInventory.length === 0 ? (
                   <div className="card muted" style={{ textAlign: 'center', padding: 24 }}>
-                    제작된 장비가 없습니다. [장비 제작] 탭에서 첫 장비를 만드세요!
+                    제작된 장비가 없습니다.
                   </div>
                 ) : (
                   state.equipmentInventory.map((eq) => {
@@ -224,9 +258,10 @@ export const ForgeModal: React.FC<ForgeModalProps> = ({
                         onClick={() => setSelectedItemId(eq.id)}
                       >
                         <div className="row-between">
-                          <strong style={{ color: rm.color, fontSize: 12 }}>
-                            [{rm.label}] {eq.name}{' '}
+                          <strong style={{ color: eq.isUnique ? '#f43f5e' : rm.color, fontSize: 12 }}>
+                            {eq.isUnique ? '★ ' : ''}{eq.name}{' '}
                             {eq.enhanceLevel > 0 ? `+${eq.enhanceLevel}` : ''}
+                            {(eq.sacredLevel ?? 0) > 0 ? ` [${eq.sacredLevel}신성]` : ''}
                           </strong>
                           {owner && (
                             <span className="grade-badge" style={{ color: '#4ade80' }}>
@@ -236,9 +271,10 @@ export const ForgeModal: React.FC<ForgeModalProps> = ({
                         </div>
                         <div className="muted" style={{ fontSize: 10, marginTop: 2 }}>
                           {EQUIP_SLOTS[eq.slot].name}
-                          {eq.allowedClass !== 'all' && eq.allowedClass
-                            ? ` · ${HUNTER_CLASSES[eq.allowedClass].name} 전용`
+                          {eq.improvement && eq.improvement !== 'none'
+                            ? ` · ${IMPROVEMENT_META[eq.improvement].name}`
                             : ''}
+                          {eq.rune ? ` · ${RUNE_META[eq.rune].name}` : ''}
                         </div>
                       </div>
                     )
@@ -246,20 +282,16 @@ export const ForgeModal: React.FC<ForgeModalProps> = ({
                 )}
               </div>
 
-              {/* Selected Equipment Enhance & Quick Equip Panel */}
-              <div className="col" style={{ gap: 10 }}>
+              <div className="col" style={{ gap: 8 }}>
                 {selectedItem ? (
                   (() => {
                     const rm = RARITY_META[selectedItem.rarity]
-                    const enhMult =
-                      1 +
-                      selectedItem.enhanceLevel * 0.14 +
-                      Math.max(0, selectedItem.enhanceLevel - 10) * 0.08
                     const rule = getEnhanceRule(
                       selectedItem.enhanceLevel,
                       Math.max(1, state.buildings.anvil.level)
                     )
-                    const anvilBuilt = state.buildings.anvil.level >= 1
+                    const bonusOdds = dayEv.enhanceBonus + (swindler ? 0.05 : 0)
+                    const finalOdds = Math.min(0.99, rule.successRate + bonusOdds)
                     const eligibleHunters = state.hunters.filter(
                       (h) =>
                         selectedItem.allowedClass === 'all' ||
@@ -270,152 +302,130 @@ export const ForgeModal: React.FC<ForgeModalProps> = ({
                       <>
                         <div className="card col">
                           <div className="row-between">
-                            <strong style={{ color: rm.color, fontSize: 16 }}>
+                            <strong style={{ color: selectedItem.isUnique ? '#f43f5e' : rm.color, fontSize: 15 }}>
                               [{rm.label}] {selectedItem.name}{' '}
-                              {selectedItem.enhanceLevel > 0
-                                ? `+${selectedItem.enhanceLevel}`
-                                : ''}
+                              {selectedItem.enhanceLevel > 0 ? `+${selectedItem.enhanceLevel}` : ''}{' '}
+                              {(selectedItem.sacredLevel ?? 0) > 0 ? `[${selectedItem.sacredLevel}신성]` : ''}
                             </strong>
                             {!selectedItem.equippedBy && (
-                              <button
-                                className="btn btn-sm btn-red"
-                                onClick={() => onSell(selectedItem.id)}
-                              >
-                                <Trash2 size={12} /> 분해/판매
+                              <button className="btn btn-sm btn-red" onClick={() => onSell(selectedItem.id)}>
+                                <Trash2 size={12} /> 분해
                               </button>
                             )}
                           </div>
-                          <div className="row" style={{ gap: 12, fontSize: 12, marginTop: 4 }}>
-                            {selectedItem.baseAtk > 0 && (
-                              <span>
-                                공격력:{' '}
-                                <strong style={{ color: '#fca5a5' }}>
-                                  +{Math.round(selectedItem.baseAtk * enhMult)}
-                                </strong>
-                              </span>
-                            )}
-                            {selectedItem.baseDef > 0 && (
-                              <span>
-                                방어력:{' '}
-                                <strong style={{ color: '#93c5fd' }}>
-                                  +{Math.round(selectedItem.baseDef * enhMult)}
-                                </strong>
-                              </span>
-                            )}
-                            {selectedItem.baseHp > 0 && (
-                              <span>
-                                체력:{' '}
-                                <strong style={{ color: '#86efac' }}>
-                                  +{Math.round(selectedItem.baseHp * enhMult)}
-                                </strong>
-                              </span>
-                            )}
+                          <div style={{ fontSize: 11, color: '#fde68a' }}>
+                            {selectedItem.bonuses
+                              .map((b) => `${BONUS_STAT_META[b.type].label}+${b.value}${BONUS_STAT_META[b.type].suffix}`)
+                              .join(' · ')}
                           </div>
-                          <div className="col" style={{ gap: 3, marginTop: 6 }}>
-                            {selectedItem.bonuses.map((b, i) => (
-                              <div key={i} style={{ fontSize: 11, color: '#fde68a' }}>
-                                ★ {BONUS_STAT_META[b.type].label} +{b.value}
-                                {BONUS_STAT_META[b.type].suffix}
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-
-                        {/* Enhancement Anvil */}
-                        <div className="card col">
-                          <div className="row-between">
-                            <strong>
-                              <Flame size={14} color="#f97316" style={{ verticalAlign: -2 }} /> 장비 강화
-                              (+{selectedItem.enhanceLevel} → +{Math.min(20, selectedItem.enhanceLevel + 1)})
-                            </strong>
-                            <span style={{ color: '#38bdf8', fontWeight: 800 }}>
-                              성공 확률 {Math.round(rule.successRate * 100)}%
-                            </span>
-                          </div>
-                          {!anvilBuilt ? (
-                            <div style={{ color: '#fca5a5', fontSize: 12 }}>
-                              강화소가 아직 건설되지 않았습니다. 타운홀 Lv.2 달성 후 [마을/건설]에서 강화소를 지으세요!
+                          {(swindler || dayEv.enhanceBonus > 0) && (
+                            <div style={{ fontSize: 10, color: '#4ade80' }}>
+                              보너스 확률 적용 중: {swindler ? '타짜(+5%) ' : ''}{dayEv.enhanceBonus > 0 ? `[${dayEv.dayLabel}] 요일(+5%)` : ''}
                             </div>
-                          ) : selectedItem.enhanceLevel >= 20 ? (
-                            <div style={{ color: '#facc15', fontWeight: 800 }}>
-                              ★ 최대 강화(+20) 완료!
-                            </div>
-                          ) : (
-                            <>
-                              <div className="row" style={{ gap: 12, fontSize: 11 }}>
-                                <span>
-                                  필요 강화석:{' '}
-                                  <strong
-                                    style={{
-                                      color:
-                                        state.enhanceStones >= rule.stoneCost
-                                          ? '#86efac'
-                                          : '#fca5a5',
-                                    }}
-                                  >
-                                    {rule.stoneCost}개
-                                  </strong>
-                                </span>
-                                <span>
-                                  비용:{' '}
-                                  <strong
-                                    style={{
-                                      color:
-                                        state.townGold >= rule.goldCost ? '#fde68a' : '#fca5a5',
-                                    }}
-                                  >
-                                    {rule.goldCost.toLocaleString()}G
-                                  </strong>
-                                </span>
-                                {rule.canDowngrade && (
-                                  <span style={{ color: '#fb923c' }}>
-                                    ※ +10 이상 실패 시 하락 위험
-                                  </span>
-                                )}
-                              </div>
-
-                              {rule.canDowngrade && (
-                                <label className="row" style={{ fontSize: 11, cursor: 'pointer' }}>
-                                  <input
-                                    type="checkbox"
-                                    checked={useBlessing}
-                                    disabled={state.blessingStones <= 0}
-                                    onChange={(e) => setUseBlessing(e.target.checked)}
-                                  />
-                                  축복의 돌 사용 (하락 방지 · 보유 {state.blessingStones}개)
-                                </label>
-                              )}
-
-                              <button
-                                className="btn btn-gold"
-                                disabled={
-                                  state.enhanceStones < rule.stoneCost ||
-                                  state.townGold < rule.goldCost
-                                }
-                                onClick={() =>
-                                  onEnhance(
-                                    selectedItem.id,
-                                    rule.canDowngrade && useBlessing && state.blessingStones > 0
-                                  )
-                                }
-                              >
-                                <Flame size={14} /> 강화 시도!
-                              </button>
-                            </>
                           )}
                         </div>
 
-                        {/* Quick Equip to Hunter */}
+                        {/* Normal +20 & Sacred +5 Enhancement */}
+                        <div className="grid-2">
+                          <div className="card col">
+                            <strong style={{ fontSize: 12 }}>
+                              <Flame size={13} color="#f97316" style={{ verticalAlign: -2 }} /> 일반 강화 (+{selectedItem.enhanceLevel}/20 · {Math.round(finalOdds * 100)}%)
+                            </strong>
+                            <div className="muted" style={{ fontSize: 10 }}>
+                              강화석 {Math.max(1, rule.stoneCost - (dayEv.enhanceBonus > 0 ? 1 : 0))} · {rule.goldCost.toLocaleString()}G
+                            </div>
+                            {rule.canDowngrade && (
+                              <label className="row" style={{ fontSize: 10 }}>
+                                <input
+                                  type="checkbox"
+                                  checked={useBlessing}
+                                  disabled={state.blessingStones <= 0}
+                                  onChange={(e) => setUseBlessing(e.target.checked)}
+                                />
+                                축복석 보호 ({state.blessingStones})
+                              </label>
+                            )}
+                            <button
+                              className="btn btn-sm btn-gold"
+                              disabled={selectedItem.enhanceLevel >= 20 || state.buildings.anvil.level < 1}
+                              onClick={() => onEnhance(selectedItem.id, rule.canDowngrade && useBlessing)}
+                            >
+                              일반 강화 시도
+                            </button>
+                          </div>
+
+                          <div className="card col">
+                            <strong style={{ fontSize: 12, color: '#38bdf8' }}>
+                              <ShieldCheck size={13} style={{ verticalAlign: -2 }} /> 신성 강화 ({selectedItem.sacredLevel ?? 0}/5신성)
+                            </strong>
+                            <div className="muted" style={{ fontSize: 10 }}>
+                              {(selectedItem.sacredLevel ?? 0) === 4
+                                ? '5신성: 빛나는 신성돌 1개 (방어구 받피감+18% / 악세 HP 대폭증폭!)'
+                                : `필요: 신성의 돌 ${1 + (selectedItem.sacredLevel ?? 0)}개`}
+                            </div>
+                            <button
+                              className="btn btn-sm btn-blue"
+                              disabled={(selectedItem.sacredLevel ?? 0) >= 5}
+                              onClick={() => onSacredEnhance(selectedItem.id)}
+                            >
+                              {(selectedItem.sacredLevel ?? 0) >= 5 ? '5신성 MAX' : '신성 강화 시도'}
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Improvement (6정의 2헌신) & Rune Socket */}
+                        <div className="grid-2">
+                          <div className="card col">
+                            <strong style={{ fontSize: 12 }}>
+                              장비 개량 (현재: {IMPROVEMENT_META[selectedItem.improvement ?? 'none'].name})
+                            </strong>
+                            <div className="row" style={{ flexWrap: 'wrap', gap: 4 }}>
+                              {(['justice', 'devotion', 'fury', 'guardian'] as const).map((imp) => (
+                                <button
+                                  key={imp}
+                                  className={`btn btn-sm ${selectedItem.improvement === imp ? 'btn-gold' : ''}`}
+                                  style={{ padding: '2px 7px', fontSize: 10 }}
+                                  title={IMPROVEMENT_META[imp].desc}
+                                  onClick={() => onImprove(selectedItem.id, imp)}
+                                >
+                                  {IMPROVEMENT_META[imp].name}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="card col">
+                            <strong style={{ fontSize: 12 }}>
+                              룬 장착 (현재: {selectedItem.rune ? RUNE_META[selectedItem.rune].name : '없음'})
+                            </strong>
+                            <div className="row" style={{ flexWrap: 'wrap', gap: 4 }}>
+                              {RUNE_LIST.map((rk) => (
+                                <button
+                                  key={rk}
+                                  className="btn btn-sm"
+                                  style={{ padding: '2px 6px', fontSize: 10 }}
+                                  disabled={(state.runeInventory[rk] ?? 0) < 1}
+                                  title={RUNE_META[rk].desc}
+                                  onClick={() => onSocketRune(selectedItem.id, rk)}
+                                >
+                                  {RUNE_META[rk].name.replace('의 룬', '')}({state.runeInventory[rk] ?? 0})
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+
                         <div className="card col">
-                          <strong style={{ fontSize: 12 }}>헌터에게 바로 장착</strong>
-                          <div className="row" style={{ flexWrap: 'wrap', gap: 5 }}>
+                          <strong style={{ fontSize: 11 }}>헌터에게 바로 장착</strong>
+                          <div className="row" style={{ flexWrap: 'wrap', gap: 4 }}>
                             {eligibleHunters.map((h) => (
                               <button
                                 key={h.id}
                                 className={`btn btn-sm ${selectedItem.equippedBy === h.id ? 'btn-green' : ''}`}
+                                style={{ padding: '2px 7px', fontSize: 10 }}
                                 onClick={() => onEquip(h.id, selectedItem.id)}
                               >
-                                {h.name} (Lv.{h.level})
+                                {h.name}
                               </button>
                             ))}
                           </div>
@@ -428,6 +438,99 @@ export const ForgeModal: React.FC<ForgeModalProps> = ({
                     왼쪽 목록에서 장비를 선택하세요.
                   </div>
                 )}
+              </div>
+            </div>
+          )}
+
+          {tab === 'cube' && (
+            <div className="card col" style={{ gap: 10 }}>
+              <strong style={{ color: '#c4b5fd', fontSize: 14 }}>
+                <RefreshCw size={15} style={{ verticalAlign: -2 }} /> 카오스 큐브 장비 계승 (비용: 혼돈의 영혼 35개)
+              </strong>
+              <p className="muted" style={{ fontSize: 11 }}>
+                기존에 잘 뽑아둔 하위 장비(재료)의 <strong>등급·옵션·룬·신성강화·개량</strong>을 같은 부위의 상위 티어 장비(대상)로 완벽 계승합니다! (유니크 장비 계승 불가)
+              </p>
+              <div className="grid-2">
+                <div className="col">
+                  <strong style={{ fontSize: 12 }}>1. 재료 장비 (소멸 · 미착용)</strong>
+                  <select
+                    value={donorId}
+                    onChange={(e) => setDonorId(e.target.value)}
+                    style={{ padding: 8, background: '#140f0c', color: '#f4ebd7', border: '1px solid #7b592c', borderRadius: 4 }}
+                  >
+                    <option value="">재료 장비 선택...</option>
+                    {state.equipmentInventory
+                      .filter((e) => !e.equippedBy && !e.isUnique)
+                      .map((e) => (
+                        <option key={e.id} value={e.id}>
+                          [{RARITY_META[e.rarity].label}] {e.name} +{e.enhanceLevel} ({EQUIP_SLOTS[e.slot].name})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <div className="col">
+                  <strong style={{ fontSize: 12 }}>2. 계승 받을 상위 장비 (유지)</strong>
+                  <select
+                    value={targetId}
+                    onChange={(e) => setTargetId(e.target.value)}
+                    style={{ padding: 8, background: '#140f0c', color: '#f4ebd7', border: '1px solid #7b592c', borderRadius: 4 }}
+                  >
+                    <option value="">대상 장비 선택...</option>
+                    {state.equipmentInventory
+                      .filter((e) => !e.isUnique && e.id !== donorId)
+                      .map((e) => (
+                        <option key={e.id} value={e.id}>
+                          [{RARITY_META[e.rarity].label}] {e.name} +{e.enhanceLevel} ({EQUIP_SLOTS[e.slot].name})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              </div>
+              <button
+                className="btn btn-gold"
+                disabled={!donorId || !targetId || state.chaosSouls < 35}
+                onClick={() => {
+                  onInheritCube(donorId, targetId)
+                  setDonorId('')
+                }}
+              >
+                카오스 큐브 계승 실행 (혼돈의 영혼 35)
+              </button>
+            </div>
+          )}
+
+          {tab === 'unique' && (
+            <div className="col" style={{ gap: 8 }}>
+              <div className="card muted" style={{ fontSize: 11 }}>
+                <Crown size={13} color="#facc15" style={{ verticalAlign: -2 }} /> <strong>유니크 장비</strong>는 헌터당 최대 2개까지 장착 가능하며 고유 특수 효과를 발동합니다. <strong>특수 무기</strong>(뮬니르·우라노스·영웅WB)는 콜로세움 코인 또는 혼돈의 영혼으로 제작합니다. (보유 콜로세움 코인: {state.colosseum.coins}, 피닉스 깃털: {state.phoenixFeathers}, 혼돈영혼: {state.chaosSouls})
+              </div>
+              <div className="grid-2" style={{ maxHeight: 380, overflowY: 'auto' }}>
+                {UNIQUE_BLUEPRINTS.map((bp) => (
+                  <div key={bp.id} className="card col" style={{ borderColor: bp.isUnique ? '#f43f5e' : '#facc15' }}>
+                    <div className="row-between">
+                      <strong style={{ color: bp.isUnique ? '#fb7185' : '#fde047', fontSize: 13 }}>
+                        {bp.name}
+                      </strong>
+                      <span className="grade-badge">
+                        {EQUIP_SLOTS[bp.slot].name}
+                        {bp.allowedClass !== 'all' ? ` · ${HUNTER_CLASSES[bp.allowedClass].name}` : ''}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 11, color: '#86efac' }}>{bp.effectDesc}</div>
+                    <div className="row-between" style={{ marginTop: 4 }}>
+                      <span className="muted" style={{ fontSize: 10 }}>
+                        {bp.costGold.toLocaleString()}G · 혼돈영혼 {bp.costChaosSouls} · 깃털 {bp.costFeathers}
+                        {bp.costColosseumCoins ? ` · 코인 ${bp.costColosseumCoins}` : ''}
+                      </span>
+                      <button
+                        className="btn btn-sm btn-gold"
+                        onClick={() => onCraftUnique(bp.id)}
+                      >
+                        제작
+                      </button>
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
           )}

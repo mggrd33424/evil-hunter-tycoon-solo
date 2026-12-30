@@ -696,6 +696,7 @@ export const HUNTER_RANK_META: Record<
   superior: { label: '슈페리어', color: '#4ade80', bg: '#14532d', minPoints: 9, bonusMult: 1.18 },
   heroic: { label: '히어로', color: '#fb923c', bg: '#7c2d12', minPoints: 12, bonusMult: 1.32 },
   legendary: { label: '레전더리', color: '#facc15', bg: '#713f12', minPoints: 15, bonusMult: 1.5 },
+  ultimate: { label: '울티메이트', color: '#f43f5e', bg: '#4c0519', minPoints: 18, bonusMult: 1.72 },
 }
 
 export const HUNTER_TRAITS: HunterTrait[] = [
@@ -708,6 +709,14 @@ export const HUNTER_TRAITS: HunterTrait[] = [
     defMult: 1.08,
     hpMult: 1.08,
     atkSpdMult: 1.08,
+  },
+  {
+    id: 'swindler',
+    name: '타짜',
+    tier: 'legendary',
+    description: '마을 보유 시 장비 강화 & 신성 강화 확률 +5%, 치명타 +5%',
+    critAdd: 0.05,
+    enhanceBonus: 0.05,
   },
   {
     id: 'swift',

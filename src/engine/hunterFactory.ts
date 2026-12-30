@@ -6,6 +6,7 @@ import {
   EQUIP_SLOTS,
   RARITY_META,
 } from '../data/combat'
+import { IMPROVEMENT_META } from '../data/endgame'
 import {
   HAIR_COLORS,
   HUNTER_CLASSES,
@@ -31,6 +32,7 @@ import type {
   HunterClass,
   HunterRank,
   ItemRarity,
+  RuneType,
   ScrollType,
   StatGrade,
   StatGrades,
@@ -68,7 +70,8 @@ export function calculateHunterRank(grades: StatGrades): { rank: HunterRank; poi
     STAT_GRADE_META[grades.eva].points
 
   let rank: HunterRank = 'normal'
-  if (points >= 15) rank = 'legendary'
+  if (points >= 18) rank = 'ultimate'
+  else if (points >= 15) rank = 'legendary'
   else if (points >= 12) rank = 'heroic'
   else if (points >= 9) rank = 'superior'
   else if (points >= 5) rank = 'rare'
@@ -138,6 +141,7 @@ export function createHunter(
     advancementName: classDef.name,
     rank,
     grades,
+    awakeningCount: 0,
     traitId: trait.id,
     level: 1,
     xp: 0,
@@ -165,6 +169,7 @@ export function createHunter(
     attackSwingTimer: 0,
     bag: {},
     equipment: {},
+    slotEngravings: {},
     skills: {
       active1Level: 1,
       active2Level: 0,
@@ -198,18 +203,21 @@ export function getEquippedItems(hunter: Hunter, state: GameState): EquipmentIte
 
 export function getItemPowerScore(item: EquipmentItem): number {
   const enhMult = 1 + item.enhanceLevel * 0.14 + Math.max(0, item.enhanceLevel - 10) * 0.08
+  const sacredMult = 1 + (item.sacredLevel ?? 0) * 0.22
   const base =
-    item.baseAtk * 4.5 * enhMult +
-    item.baseDef * 3.8 * enhMult +
-    item.baseHp * 0.55 * enhMult
+    item.baseAtk * 4.5 * enhMult * sacredMult +
+    item.baseDef * 3.8 * enhMult * sacredMult +
+    item.baseHp * 0.55 * enhMult * sacredMult
   const bonusScore = item.bonuses.reduce((s, b) => s + b.value * 14, 0)
-  return Math.round(base + bonusScore)
+  const specialBonus = (item.isUnique ? 600 : 0) + (item.specialWeaponId ? 900 : 0) + (item.rune ? 260 : 0)
+  return Math.round(base + bonusScore + specialBonus)
 }
 
 export function computeHunterStats(hunter: Hunter, state: GameState): ComputedHunterStats {
   const classDef = HUNTER_CLASSES[hunter.hunterClass] ?? HUNTER_CLASSES.berserker
   const trait = TRAIT_MAP[hunter.traitId] ?? HUNTER_TRAITS[0]
-  const rankMult = HUNTER_RANK_META[hunter.rank].bonusMult
+  const rankMeta = HUNTER_RANK_META[hunter.rank] ?? HUNTER_RANK_META.normal
+  const rankMult = rankMeta.bonusMult
   const paragon = hunter.paragon ?? {
     atkNode: 0,
     hpNode: 0,
@@ -220,12 +228,10 @@ export function computeHunterStats(hunter: Hunter, state: GameState): ComputedHu
   }
 
   const lvlScale = 1 + (hunter.level - 1) * 0.115
-  // 1..5 reincarnations: original strong base multiplier; 6+: moderate additive long-term mastery!
   const baseReincMult = Math.pow(1.68, Math.min(5, hunter.reincarnations))
   const infReincMult = 1 + getInfiniteReincBonusPct(hunter.reincarnations) / 100
   const reincMult = baseReincMult * infReincMult
 
-  // 2nd / 3rd / 4th Paragon Branch Multipliers
   let advAtk = 1
   let advDef = 1
   let advHp = 1
@@ -299,17 +305,14 @@ export function computeHunterStats(hunter: Hunter, state: GameState): ComputedHu
     (trait.evaAdd ?? 0)
   let lifesteal = trait.lifestealAdd ?? 0
   let cdr = 0
+  let moveSpdMult = trait.moveSpdMult ?? 1
+  if (hunter.rank === 'legendary') moveSpdMult *= 1.2
+  else if (hunter.rank === 'ultimate') moveSpdMult *= 1.3
 
-  // Infinite Reincarnation Milestones (Moderate Utility & Polish!)
-  if (hunter.reincarnations >= 5) {
-    critDmg += 0.1
-  }
-  if (hunter.reincarnations >= 15) {
-    cdr += 0.08
-  }
-  if (hunter.reincarnations >= 20) {
-    critChance += 0.05
-  }
+  // Infinite Reincarnation Milestones
+  if (hunter.reincarnations >= 5) critDmg += 0.1
+  if (hunter.reincarnations >= 15) cdr += 0.08
+  if (hunter.reincarnations >= 20) critChance += 0.05
   if (hunter.reincarnations >= 30) {
     const stacks = Math.floor((hunter.reincarnations - 20) / 10)
     armorPen += Math.min(0.2, stacks * 0.02)
@@ -338,7 +341,7 @@ export function computeHunterStats(hunter: Hunter, state: GameState): ComputedHu
     }
   }
 
-  // 4th Stage Paragon Skill-Tree Nodes
+  // 4th Stage Paragon Nodes
   let atkPct = paragon.atkNode * 0.045
   let defPct = 0
   let hpPct = paragon.hpNode * 0.05
@@ -371,51 +374,155 @@ export function computeHunterStats(hunter: Hunter, state: GameState): ComputedHu
     armorPen += paragon.skillMod1 * 0.03
   }
 
-  // Equipment stats & percentage bonuses
+  // Equipment, Sacred Enhancement (+5), Slot Engravings (+7%), Improvements, Non-Stacking Runes, Uniques & Special Weapons!
   let eqAtkFlat = 0
   let eqDefFlat = 0
   let eqHpFlat = 0
+  let hasGuardCaptainNecklace = false
+  const appliedRunes = new Set<RuneType>()
+
   const equipped = getEquippedItems(hunter, state)
   for (const item of equipped) {
     const enhMult = 1 + item.enhanceLevel * 0.14 + Math.max(0, item.enhanceLevel - 10) * 0.08
-    eqAtkFlat += item.baseAtk * enhMult
-    eqDefFlat += item.baseDef * enhMult
-    eqHpFlat += item.baseHp * enhMult
+    const sacred = item.sacredLevel ?? 0
+    const sacredMult = 1 + sacred * 0.22
+    const engraveMult = hunter.slotEngravings?.[item.slot] ? 1.07 : 1.0
+
+    eqAtkFlat += item.baseAtk * enhMult * sacredMult * engraveMult
+    eqDefFlat += item.baseDef * enhMult * sacredMult * engraveMult
+    eqHpFlat += item.baseHp * enhMult * sacredMult * engraveMult
+
+    // Authentic Sacred Enhance 5-level special bonuses!
+    if (sacred > 0) {
+      if (item.slot === 'armor' || item.slot === 'helm' || item.slot === 'gloves' || item.slot === 'boots') {
+        dmgReduction += sacred === 5 ? 0.18 : sacred * 0.03
+      } else if (item.slot === 'belt' || item.slot === 'necklace' || item.slot === 'ring') {
+        hpPct += sacred === 5 ? 0.85 : sacred * 0.14
+      } else if (item.slot === 'weapon') {
+        atkPct += sacred * 0.06
+      }
+    }
+
+    // Equipment Improvement (6정의 2헌신 style)
+    if (item.improvement && item.improvement !== 'none') {
+      const imp = IMPROVEMENT_META[item.improvement]
+      atkPct += imp.atkPct
+      defPct += imp.defPct
+      hpPct += imp.hpPct
+      dmgReduction += imp.dmgRed
+      if (item.improvement === 'justice') critDmg += 0.06
+    }
+
+    // Non-stacking Rune
+    if (item.rune && !appliedRunes.has(item.rune)) {
+      appliedRunes.add(item.rune)
+      switch (item.rune) {
+        case 'atk': atkPct += 0.12; break
+        case 'aspd': atkSpdPct += 0.1; break
+        case 'crit': critChance += 0.07; critDmg += 0.18; break
+        case 'eva': evaChance += 0.08; break
+        case 'lifesteal': lifesteal += 0.06; break
+        case 'dmg_red': dmgReduction += 0.08; break
+        case 'boss': bossDmgMult += 0.22; break
+        case 'skill': cdr += 0.07; armorPen += 0.08; break
+      }
+    }
+
+    // Iconic Unique Effects & Special Weapons
+    if (item.uniqueId === 'u_hades_neck') {
+      atkPct += 0.25
+      dmgReduction += 0.18
+    } else if (item.uniqueId === 'u_guard_captain') {
+      hasGuardCaptainNecklace = true
+    } else if (item.uniqueId === 'u_trinity_ring') {
+      atkPct += 0.22
+      atkSpdPct += 0.07
+      critChance += 0.07
+    } else if (item.uniqueId === 'u_thunder_belt') {
+      hpPct += 0.38
+      atkPct += 0.14
+    } else if (item.uniqueId === 'u_frost_armor') {
+      defPct += 0.35
+      dmgReduction += 0.16
+      hpPct += 0.25
+    } else if (item.uniqueId === 'u_midas_gloves') {
+      atkPct += 0.15
+    } else if (item.uniqueId === 'u_vampire_boots') {
+      moveSpdMult *= 1.25
+      lifesteal += 0.1
+      critDmg += 0.35
+    }
+
+    if (item.specialWeaponId === 'sp_mjolnir') {
+      atkPct += 0.35; armorPen += 0.18; lifesteal += 0.08
+    } else if (item.specialWeaponId === 'sp_uranus') {
+      atkPct += 0.38; bossDmgMult += 0.3; armorPen += 0.2
+    } else if (item.specialWeaponId === 'sp_frenzy_blade') {
+      atkPct += 0.42; critDmg += 0.45; armorPen += 0.22
+    } else if (item.specialWeaponId === 'sp_primal_staff') {
+      atkPct += 0.45; critChance += 0.12; bossDmgMult += 0.28
+    } else if (item.specialWeaponId === 'sp_glacial_spear') {
+      atkPct += 0.38; dmgReduction += 0.14; armorPen += 0.2
+    } else if (item.specialWeaponId === 'sp_hellfire_gun') {
+      atkPct += 0.42; critDmg += 0.5; bossDmgMult += 0.3
+    }
 
     for (const b of item.bonuses) {
       switch (b.type) {
-        case 'atkPct':
-          atkPct += b.value / 100
-          break
-        case 'defPct':
-          defPct += b.value / 100
-          break
-        case 'hpPct':
-          hpPct += b.value / 100
-          break
-        case 'atkSpdPct':
-          atkSpdPct += b.value / 100
-          break
-        case 'critChance':
-          critChance += b.value / 100
-          break
-        case 'critDmg':
-          critDmg += b.value / 100
-          break
-        case 'evaChance':
-          evaChance += b.value / 100
-          break
-        case 'lifesteal':
-          lifesteal += b.value / 100
-          break
-        case 'bossDmgPct':
-          bossDmgMult += b.value / 100
-          break
+        case 'atkPct': atkPct += b.value / 100; break
+        case 'defPct': defPct += b.value / 100; break
+        case 'hpPct': hpPct += b.value / 100; break
+        case 'atkSpdPct': atkSpdPct += b.value / 100; break
+        case 'critChance': critChance += b.value / 100; break
+        case 'critDmg': critDmg += b.value / 100; break
+        case 'evaChance': evaChance += b.value / 100; break
+        case 'lifesteal': lifesteal += b.value / 100; break
+        case 'bossDmgPct': bossDmgMult += b.value / 100; break
       }
     }
   }
 
-  // Town Sanctuary blessing, Colosseum league buff, Guild buff, and Dark Soul Mastery
+  // Riding Pet & Corrupted Ranch Pet Gear!
+  if (hunter.ridingPetId && state.ranch?.pets) {
+    const pet = state.ranch.pets.find((p) => p.id === hunter.ridingPetId)
+    if (pet) {
+      moveSpdMult *= 1.3 // Authentic +30% Riding Pet speed!
+      const tierScale = pet.tier === 'S' ? 1.55 : pet.tier === 'A' ? 1.2 : 0.9
+      const growthScale = (1 + (pet.stars - 1) * 0.25 + (pet.traitLevel - 1) * 0.04) * tierScale
+      if (pet.role === 'dealer') {
+        atkPct += 0.08 * growthScale
+        critDmg += 0.1 * growthScale
+      } else if (pet.role === 'tank') {
+        defPct += 0.1 * growthScale
+        hpPct += 0.1 * growthScale
+        dmgReduction += 0.03 * growthScale
+      } else {
+        critChance += 0.04 * growthScale
+      }
+      // Mounted Pet Gear (편자/안장/고삐)
+      for (const gid of Object.values(pet.gear)) {
+        const g = state.ranch.ridingGear.find((x) => x.id === gid)
+        if (!g) continue
+        const gt = g.tier === 'S' ? 1.5 : g.tier === 'A' ? 1.15 : 0.85
+        if (g.slot === 'horseshoe') {
+          moveSpdMult *= 1 + 0.08 * gt
+          atkSpdPct += 0.06 * gt
+        } else if (g.slot === 'saddle') {
+          defPct += 0.12 * gt
+          dmgReduction += 0.04 * gt
+        } else if (g.slot === 'bridle') {
+          atkPct += 0.1 * gt
+          critDmg += 0.18 * gt
+        }
+        if (g.specialSet === 'steel_charger') { atkPct += 0.05; defPct += 0.07; dmgReduction += 0.025 }
+        else if (g.specialSet === 'vile_hunter') { atkPct += 0.07; dmgReduction += 0.04 }
+        else if (g.specialSet === 'corrupted_curse') { armorPen += 0.05; bossDmgMult += 0.08 }
+        else if (g.specialSet === 'sacred_bond') { hpPct += 0.09; lifesteal += 0.025; defPct += 0.06 }
+      }
+    }
+  }
+
+  // Town Sanctuary, Town 4 Buff Buildings, Underground Dungeon 125F+ Buff, Colosseum, Guild, Bone Dragon, Dark Soul Mastery
   const sanctLvl = state.buildings.sanctuary?.level ?? 1
   const sanctMult = 1 + (sanctLvl - 1) * 0.05
   const coloBuff = (COLOSSEUM_TIERS[state.colosseum.tierIndex]?.atkBuffPct ?? 0) / 100
@@ -427,23 +534,39 @@ export function computeHunterStats(hunter: Hunter, state: GameState): ComputedHu
   const soulAtk = (state.soulMastery?.atkLvl ?? 0) * 0.015
   const soulDefHp = (state.soulMastery?.defHpLvl ?? 0) * 0.015
 
-  atk = (atk + eqAtkFlat) * (1 + atkPct + coloBuff + guildAtk + soulAtk) * sanctMult
-  def = (def + eqDefFlat) * (1 + defPct + guildDef + soulDefHp) * sanctMult
-  maxHp = (maxHp + eqHpFlat) * (1 + hpPct + soulDefHp) * sanctMult
+  const tb = state.townBuffs ?? { bank: 0, fountainHp: 0, fountainDef: 0, monumentAtk: 0, monumentCrit: 0, libraryDrop: 0 }
+  const townMonumentAtk = tb.monumentAtk * 0.03
+  critDmg += tb.monumentCrit * 0.04
+  const townFountainHp = tb.fountainHp * 0.035
+  const townFountainDef = tb.fountainDef * 0.032
 
-  const maxSpdCap = hunter.reincarnations >= 20 ? 4.6 : hunter.reincarnations >= 10 ? 4.3 : 3.9
+  // Authentic Underground Dungeon 125F+ Permanent Buff (+0.5% ATK & DEF per floor from 125F!)
+  const dungeonBuff = Math.max(0, (state.dungeon?.highestFloor ?? 0) - 124) * 0.005
+
+  // Demon Castle Bone Dragon global Boss Damage
+  const boneDragon = state.demonCastle?.creatures?.bone_dragon
+  if (boneDragon?.unlocked) {
+    bossDmgMult += boneDragon.level * 0.025
+  }
+
+  atk = (atk + eqAtkFlat) * (1 + atkPct + coloBuff + guildAtk + soulAtk + townMonumentAtk + dungeonBuff) * sanctMult
+  def = (def + eqDefFlat) * (1 + defPct + guildDef + soulDefHp + townFountainDef + dungeonBuff) * sanctMult
+  maxHp = (maxHp + eqHpFlat) * (1 + hpPct + soulDefHp + townFountainHp) * sanctMult
+
+  const maxSpdCap = hunter.reincarnations >= 20 ? 4.6 : hunter.reincarnations >= 10 ? 4.3 : 4.0
   atkSpd = Math.min(maxSpdCap, atkSpd * (1 + atkSpdPct))
-  critChance = Math.min(0.88, critChance)
-  evaChance = Math.min(0.6, evaChance)
-  lifesteal = Math.min(0.4, lifesteal)
-  dmgReduction = Math.min(0.65, dmgReduction)
-  armorPen = Math.min(0.55, armorPen)
-  cdr = Math.min(0.35, cdr)
+  critChance = Math.min(0.92, critChance)
+  evaChance = Math.min(0.65, evaChance)
+  lifesteal = Math.min(0.45, lifesteal)
+  dmgReduction = Math.min(0.82, dmgReduction)
+  armorPen = Math.min(0.75, armorPen)
+  cdr = Math.min(0.4, cdr)
 
-  const moodPenalty = hunter.mood < 15 || hunter.satiety < 15 ? 0.85 : 1.0
+  // Authentic Mood impact: low Mood reduces combat stats!
+  const moodPenalty = hunter.mood < 20 ? 0.8 : hunter.mood < 50 ? 0.92 : 1.0
   atk *= moodPenalty
 
-  const moveSpd = classDef.moveSpd * (trait.moveSpdMult ?? 1)
+  const moveSpd = Math.round(classDef.moveSpd * moveSpdMult)
   const combatPower = Math.round(
     atk * atkSpd * (1 + critChance * (critDmg - 1)) * (1 + armorPen * 0.5) * 3.8 +
       def * (1 + dmgReduction) * 3.2 +
@@ -467,6 +590,7 @@ export function computeHunterStats(hunter: Hunter, state: GameState): ComputedHu
     moveSpd,
     combatPower,
     maxLevel: getMaxHunterLevel(hunter.reincarnations),
+    hasGuardCaptainNecklace,
   }
 }
 
@@ -536,6 +660,8 @@ export function craftEquipment(
     tierIndex,
     rarity,
     enhanceLevel: 0,
+    sacredLevel: 0,
+    improvement: 'none',
     baseAtk,
     baseDef,
     baseHp,

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Award,
   Building2,
+  Castle,
   Coins,
   FastForward,
   Flame,
@@ -25,6 +26,7 @@ import {
 import { sfx } from './audio/sfx'
 import { WorldCanvas } from './canvas/WorldCanvas'
 import { DungeonColosseumModal } from './components/DungeonColosseumModal'
+import { EndgameHubModal } from './components/EndgameHubModal'
 import { ForgeModal } from './components/ForgeModal'
 import { GuildServerModal } from './components/GuildServerModal'
 import { HuntBossModal } from './components/HuntBossModal'
@@ -33,6 +35,7 @@ import { QuestSettingsModal } from './components/QuestSettingsModal'
 import { RecruitModal } from './components/RecruitModal'
 import { TownModal } from './components/TownModal'
 import { DIFFICULTIES, MAIN_QUESTS } from './data/combat'
+import { getTodayEvent } from './data/endgame'
 import { HUNTER_RANK_META } from './data/hunters'
 import { BOSS_ARENA, BUILDINGS, getMaxHunterCapacity } from './data/world'
 import {
@@ -74,6 +77,34 @@ import {
   leaveGuildAction,
   recruitAiToPlayerGuildAction,
 } from './engine/aiServer'
+import {
+  awakenHunterStatAction,
+  buyOutpostShopAction,
+  claimBountyAction,
+  claimDarkWorldExpeditionAction,
+  craftUniqueOrSpecialAction,
+  engraveHunterSlotAction,
+  equipRidingGearAction,
+  growRidingPetAction,
+  inheritEquipmentChaosCubeAction,
+  merchantBuyOfferAction,
+  merchantSellOldMaterialsAction,
+  mountRidingPetAction,
+  releaseRidingPetAction,
+  rollEquipmentImprovementAction,
+  runCorruptedRanchAction,
+  runFourKingsAction,
+  runFrontYardStageAction,
+  runOutpostDefenseAction,
+  sacredEnhanceItemAction,
+  socketRuneAction,
+  startDarkWorldExpeditionAction,
+  summonRidingPetAction,
+  unlockOrUpgradeCreatureAction,
+  upgradeOutpostTowerAction,
+  upgradeRidingPetTraitAction,
+  upgradeTownBuffAction,
+} from './engine/endgameActions'
 import { computeHunterStats } from './engine/hunterFactory'
 import { createInitialGameState, tickSimulation } from './engine/simulation'
 import {
@@ -94,6 +125,7 @@ type ModalKind =
   | 'hunt'
   | 'dungeon'
   | 'colosseum'
+  | 'endgame'
   | 'guild'
   | 'quests'
   | 'souls'
@@ -204,6 +236,7 @@ export function App() {
   const maxHunters = getMaxHunterCapacity(state.buildings.town_hall.level)
   const isNight = Math.sin(state.dayTime * Math.PI * 2 - Math.PI * 0.5) * -1 > 0.35
   const playerGuild = getPlayerGuild(state)
+  const dayEv = getTodayEvent(state.dayCount)
 
   const activeBoss = state.activeBossId
     ? state.monsters.find((m) => m.id === state.activeBossId)
@@ -215,6 +248,8 @@ export function App() {
   const repClaimed = state.repeatableClaimCount['hunt_50'] ?? 0
   const repReady = state.stats.totalKills >= (repClaimed + 1) * 50
   const totalQuestBadge = claimableMainQuests + (repReady ? 1 : 0)
+
+  const readyExpeditions = state.darkWorld.activeExpeditions.filter((e) => e.completed).length
 
   const selectedHunter = selectedHunterId
     ? state.hunters.find((h) => h.id === selectedHunterId)
@@ -254,14 +289,14 @@ export function App() {
             <button
               className="diff-pill"
               style={{ color: curDiff.color }}
-              title="클릭하여 5대 사냥터 & 난이도 승급 확인"
+              title="클릭하여 5대 사냥터 & 난이도 승급"
               onClick={() => setActiveModal('hunt')}
             >
               {curDiff.name}
             </button>
-            <span className="res-chip" style={{ padding: '2px 7px' }}>
+            <span className="res-chip" style={{ padding: '2px 7px' }} title={dayEv.desc}>
               {isNight ? <Moon size={12} color="#93c5fd" /> : <Sun size={12} color="#fde047" />}
-              DAY {state.dayCount}
+              DAY {state.dayCount} ({dayEv.dayLabel}) · <span style={{ color: '#4ade80' }}>{dayEv.title}</span>
             </span>
           </div>
 
@@ -277,7 +312,7 @@ export function App() {
           <span
             className="res-chip"
             style={{ cursor: 'pointer', color: '#c4b5fd' }}
-            title="어둠의 영혼 (클릭하여 영혼 내실 강화)"
+            title="어둠의 영혼"
             onClick={() => setActiveModal('souls')}
           >
             영혼 {state.darkSouls.toLocaleString()}
@@ -312,7 +347,7 @@ export function App() {
           ))}
           <button
             className="icon-btn"
-            title="사운드 켜기/끄기"
+            title="사운드"
             onClick={() => {
               stateRef.current.soundEnabled = !stateRef.current.soundEnabled
               sfx.enabled = stateRef.current.soundEnabled
@@ -374,7 +409,6 @@ export function App() {
           </div>
         </div>
 
-        {/* Live 1,000-AI Server Feed Chip */}
         <div className="wood-box quest-chip" onClick={() => setActiveModal('guild')}>
           <div className="row-between">
             <strong style={{ color: '#38bdf8', fontSize: 11 }}>
@@ -462,7 +496,7 @@ export function App() {
               </div>
             </div>
             <button className="btn btn-sm btn-gold" onClick={() => setActiveModal('hunters')}>
-              상세 / 전직 / 파라곤
+              상세 / 각성 / 파라곤
             </button>
           </div>
         )}
@@ -479,7 +513,7 @@ export function App() {
           }}
         >
           <Building2 size={18} color="#fde047" />
-          <span>마을/건설</span>
+          <span>마을/의뢰</span>
         </button>
 
         <button
@@ -509,7 +543,7 @@ export function App() {
           onClick={() => setActiveModal('forge')}
         >
           <Hammer size={18} color="#fb923c" />
-          <span>대장간/강화</span>
+          <span>대장간/신성</span>
         </button>
 
         <button
@@ -531,6 +565,16 @@ export function App() {
         >
           <Award size={18} color="#facc15" />
           <span>던전/콜로</span>
+        </button>
+
+        <button
+          id="nav-endgame"
+          className={`dock-btn ${activeModal === 'endgame' ? 'active' : ''}`}
+          onClick={() => setActiveModal('endgame')}
+        >
+          <Castle size={18} color="#c084fc" />
+          <span>마왕성/목장</span>
+          {readyExpeditions > 0 && <span className="dock-badge">{readyExpeditions}</span>}
         </button>
 
         <button
@@ -577,6 +621,18 @@ export function App() {
           state={state}
           focusedBuildingId={focusedBuildingId}
           onUpgrade={(id) => runAction(upgradeBuilding(stateRef.current, id), () => sfx.playAnvil(true))}
+          onUpgradeTownBuff={(k) =>
+            runAction(upgradeTownBuffAction(stateRef.current, k), () => sfx.playLevelUp())
+          }
+          onClaimBounty={(bid) =>
+            runAction(claimBountyAction(stateRef.current, bid), () => sfx.playCoin())
+          }
+          onMerchantBuy={(oid) =>
+            runAction(merchantBuyOfferAction(stateRef.current, oid), () => sfx.playCoin())
+          }
+          onMerchantSellSurplus={() =>
+            runAction(merchantSellOldMaterialsAction(stateRef.current), () => sfx.playCoin())
+          }
           onFocusCamera={focusCamera}
           onClose={() => setActiveModal(null)}
         />
@@ -599,6 +655,12 @@ export function App() {
           }
           onUpgradeParagon={(hid, nk) =>
             runAction(upgradeParagonNode(stateRef.current, hid, nk), () => sfx.playLevelUp())
+          }
+          onAwakenStat={(hid, sk) =>
+            runAction(awakenHunterStatAction(stateRef.current, hid, sk), () => sfx.playBossWin())
+          }
+          onEngraveSlot={(hid, slot) =>
+            runAction(engraveHunterSlotAction(stateRef.current, hid, slot), () => sfx.playAnvil(true))
           }
           onReincarnate={(hid) =>
             runAction(reincarnateHunter(stateRef.current, hid), () => sfx.playBossWin())
@@ -643,6 +705,22 @@ export function App() {
             const res = enhanceItemAction(stateRef.current, itemId, useB)
             runAction(res, () => sfx.playAnvil(res.ok))
           }}
+          onSacredEnhance={(itemId) => {
+            const res = sacredEnhanceItemAction(stateRef.current, itemId)
+            runAction(res, () => sfx.playAnvil(res.ok))
+          }}
+          onImprove={(itemId, target) =>
+            runAction(rollEquipmentImprovementAction(stateRef.current, itemId, target), () => sfx.playAnvil(true))
+          }
+          onSocketRune={(itemId, rune) =>
+            runAction(socketRuneAction(stateRef.current, itemId, rune), () => sfx.playSummon())
+          }
+          onInheritCube={(donorId, targetId) =>
+            runAction(inheritEquipmentChaosCubeAction(stateRef.current, donorId, targetId), () => sfx.playBossWin())
+          }
+          onCraftUnique={(bpId) =>
+            runAction(craftUniqueOrSpecialAction(stateRef.current, bpId), () => sfx.playBossWin())
+          }
           onEquip={(hid, itemId) =>
             runAction(equipItemAction(stateRef.current, hid, itemId), () => sfx.playCoin())
           }
@@ -698,6 +776,62 @@ export function App() {
             const res = runColosseumMatch(stateRef.current)
             runAction(res, () => (res.ok ? sfx.playBossWin() : sfx.playAnvil(false)))
           }}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {activeModal === 'endgame' && (
+        <EndgameHubModal
+          state={state}
+          onUnlockOrUpgradeCreature={(cid) =>
+            runAction(unlockOrUpgradeCreatureAction(stateRef.current, cid), () => sfx.playLevelUp())
+          }
+          onRunFrontYard={(st) => {
+            const res = runFrontYardStageAction(stateRef.current, st)
+            runAction(res, () => (res.ok ? sfx.playBossWin() : sfx.playAnvil(false)))
+          }}
+          onRunFourKings={(boss) => {
+            const res = runFourKingsAction(stateRef.current, boss)
+            runAction(res, () => (res.ok ? sfx.playBossWin() : sfx.playAnvil(false)))
+          }}
+          onStartExpedition={(tier) =>
+            runAction(startDarkWorldExpeditionAction(stateRef.current, tier), () => sfx.playSummon())
+          }
+          onClaimExpedition={(eid) =>
+            runAction(claimDarkWorldExpeditionAction(stateRef.current, eid), () => sfx.playBossWin())
+          }
+          onSummonPet={(useGems) =>
+            runAction(summonRidingPetAction(stateRef.current, useGems), () => sfx.playSummon())
+          }
+          onGrowPet={(pid) =>
+            runAction(growRidingPetAction(stateRef.current, pid), () => sfx.playLevelUp())
+          }
+          onUpgradePetTrait={(pid) =>
+            runAction(upgradeRidingPetTraitAction(stateRef.current, pid), () => sfx.playLevelUp())
+          }
+          onMountPet={(hid, pid) =>
+            runAction(mountRidingPetAction(stateRef.current, hid, pid), () => sfx.playCoin())
+          }
+          onReleasePet={(pid) =>
+            runAction(releaseRidingPetAction(stateRef.current, pid), () => sfx.playCoin())
+          }
+          onRunCorruptedRanch={(st) => {
+            const res = runCorruptedRanchAction(stateRef.current, st)
+            runAction(res, () => (res.ok ? sfx.playBossWin() : sfx.playAnvil(false)))
+          }}
+          onEquipRidingGear={(pid, gid) =>
+            runAction(equipRidingGearAction(stateRef.current, pid, gid), () => sfx.playAnvil(true))
+          }
+          onUpgradeOutpostTower={(t) =>
+            runAction(upgradeOutpostTowerAction(stateRef.current, t), () => sfx.playAnvil(true))
+          }
+          onRunOutpost={(st) => {
+            const res = runOutpostDefenseAction(stateRef.current, st)
+            runAction(res, () => (res.ok ? sfx.playBossWin() : sfx.playAnvil(false)))
+          }}
+          onBuyOutpostShop={(k) =>
+            runAction(buyOutpostShopAction(stateRef.current, k), () => sfx.playCoin())
+          }
           onClose={() => setActiveModal(null)}
         />
       )}

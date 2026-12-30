@@ -41,6 +41,8 @@ interface HuntersModalProps {
   ) => void
   onAdvanceClass: (hunterId: string, branch?: ClassBranch) => void
   onUpgradeParagon: (hunterId: string, nodeKey: keyof ParagonNodes) => void
+  onAwakenStat: (hunterId: string, statKey: 'atk' | 'def' | 'hp' | 'atkSpd' | 'crit' | 'eva') => void
+  onEngraveSlot: (hunterId: string, slot: EquipSlot) => void
   onReincarnate: (hunterId: string) => void
   onRerollTrait: (hunterId: string) => void
   onBanish: (hunterId: string) => void
@@ -66,6 +68,8 @@ export const HuntersModal: React.FC<HuntersModalProps> = ({
   onUpgradeSkill,
   onAdvanceClass,
   onUpgradeParagon,
+  onAwakenStat,
+  onEngraveSlot,
   onReincarnate,
   onRerollTrait,
   onBanish,
@@ -221,7 +225,7 @@ export const HuntersModal: React.FC<HuntersModalProps> = ({
                   className={`tab-btn ${subTab === 'equip' ? 'active' : ''}`}
                   onClick={() => setSubTab('equip')}
                 >
-                  장비 슬롯 (7)
+                  장비 슬롯 (8)
                 </button>
                 <button
                   className={`tab-btn ${subTab === 'skills' ? 'active' : ''}`}
@@ -289,7 +293,9 @@ export const HuntersModal: React.FC<HuntersModalProps> = ({
 
                   <div className="card col">
                     <div className="row-between">
-                      <strong>기본 잠재력 등급 (원본 색깔 등급)</strong>
+                      <strong>
+                        기본 잠재력 & 각성석 ({hunter.awakeningCount ?? 0}/4회 · 보유 {state.awakeningStones}개 → 울티메이트)
+                      </strong>
                       <span style={{ color: '#facc15', fontWeight: 800 }}>
                         전투력 {stats.combatPower.toLocaleString()}
                       </span>
@@ -297,10 +303,27 @@ export const HuntersModal: React.FC<HuntersModalProps> = ({
                     <div className="stat-grade-grid">
                       {STAT_KEYS.map(({ key, label }) => {
                         const g = STAT_GRADE_META[hunter.grades[key]]
+                        const canAwaken =
+                          hunter.grades[key] !== 'purple' &&
+                          (hunter.awakeningCount ?? 0) < 4 &&
+                          state.awakeningStones > 0
                         return (
                           <div key={key} className="stat-grade-cell">
                             <span>{label}</span>
-                            <span style={{ color: g.color, fontWeight: 800 }}>{g.label}</span>
+                            <div className="row" style={{ gap: 4 }}>
+                              <span style={{ color: g.color, fontWeight: 800 }}>{g.label}</span>
+                              {hunter.grades[key] !== 'purple' && (
+                                <button
+                                  className="icon-btn"
+                                  style={{ padding: '0 4px', fontSize: 10 }}
+                                  disabled={!canAwaken}
+                                  title="각성석 1개로 등급 승급"
+                                  onClick={() => onAwakenStat(hunter.id, key)}
+                                >
+                                  ▲
+                                </button>
+                              )}
+                            </div>
                           </div>
                         )
                       })}
@@ -351,6 +374,10 @@ export const HuntersModal: React.FC<HuntersModalProps> = ({
 
               {subTab === 'equip' && (
                 <div className="col" style={{ gap: 8 }}>
+                  <div className="row-between" style={{ fontSize: 11 }}>
+                    <span className="muted">장비 8부위 (벨트 포함 · 유니크 최대 2개)</span>
+                    <span style={{ color: '#38bdf8' }}>보유 슬롯 각인석: {state.engraveStones}개 (+7% 영구 각인)</span>
+                  </div>
                   <div className="grid-2">
                     {EQUIP_SLOT_LIST.map((slot) => {
                       const eqId = hunter.equipment[slot]
@@ -358,15 +385,27 @@ export const HuntersModal: React.FC<HuntersModalProps> = ({
                         ? state.equipmentInventory.find((i) => i.id === eqId)
                         : undefined
                       const rMeta = eq ? RARITY_META[eq.rarity] : null
+                      const engraved = !!hunter.slotEngravings?.[slot]
                       return (
                         <div key={slot} className={`card ${pickingSlot === slot ? 'selected' : ''}`}>
                           <div className="row-between">
-                            <span className="muted" style={{ fontSize: 11 }}>
-                              {EQUIP_SLOTS[slot].name}
+                            <span style={{ fontSize: 11, color: engraved ? '#38bdf8' : '#c7b89c', fontWeight: engraved ? 800 : 400 }}>
+                              {EQUIP_SLOTS[slot].name} {engraved ? '★각인(+7%)' : ''}
                             </span>
                             <div className="row" style={{ gap: 4 }}>
+                              {!engraved && (
+                                <button
+                                  className="btn btn-sm btn-blue"
+                                  style={{ padding: '2px 6px', fontSize: 10 }}
+                                  disabled={state.engraveStones < 1}
+                                  onClick={() => onEngraveSlot(hunter.id, slot)}
+                                >
+                                  각인
+                                </button>
+                              )}
                               <button
                                 className="btn btn-sm"
+                                style={{ padding: '2px 6px', fontSize: 10 }}
                                 onClick={() => setPickingSlot(pickingSlot === slot ? null : slot)}
                               >
                                 변경
@@ -374,6 +413,7 @@ export const HuntersModal: React.FC<HuntersModalProps> = ({
                               {eq && (
                                 <button
                                   className="btn btn-sm btn-red"
+                                  style={{ padding: '2px 6px', fontSize: 10 }}
                                   onClick={() => onUnequipItem(hunter.id, slot)}
                                 >
                                   해제
@@ -383,14 +423,12 @@ export const HuntersModal: React.FC<HuntersModalProps> = ({
                           </div>
                           {eq && rMeta ? (
                             <div style={{ marginTop: 4 }}>
-                              <div style={{ color: rMeta.color, fontWeight: 800, fontSize: 12 }}>
+                              <div style={{ color: eq.isUnique ? '#fb7185' : rMeta.color, fontWeight: 800, fontSize: 12 }}>
                                 [{rMeta.label}] {eq.name}{' '}
                                 {eq.enhanceLevel > 0 ? `+${eq.enhanceLevel}` : ''}
+                                {(eq.sacredLevel ?? 0) > 0 ? ` [${eq.sacredLevel}신성]` : ''}
                               </div>
                               <div className="muted" style={{ fontSize: 10, marginTop: 2 }}>
-                                {eq.baseAtk > 0 && `공+${eq.baseAtk} `}
-                                {eq.baseDef > 0 && `방+${eq.baseDef} `}
-                                {eq.baseHp > 0 && `체+${eq.baseHp} `}
                                 {eq.bonuses
                                   .map((b) => `${BONUS_STAT_META[b.type].label}+${b.value}${BONUS_STAT_META[b.type].suffix}`)
                                   .join(' · ')}

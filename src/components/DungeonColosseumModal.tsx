@@ -24,7 +24,7 @@ export const DungeonColosseumModal: React.FC<DungeonColosseumModalProps> = ({
 }) => {
   const [tab, setTab] = useState<'dungeon' | 'colosseum'>(initialTab)
   const [targetFloor, setTargetFloor] = useState<number>(
-    Math.min(100, state.dungeon.highestFloor + 1)
+    Math.min(350, state.dungeon.highestFloor + 1)
   )
 
   const curTier = COLOSSEUM_TIERS[state.colosseum.tierIndex]
@@ -34,6 +34,7 @@ export const DungeonColosseumModal: React.FC<DungeonColosseumModalProps> = ({
     (s, h) => s + computeHunterStats(h, state).combatPower,
     0
   )
+  const dungeonPermBuff = Math.max(0, state.dungeon.highestFloor - 124) * 0.5
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -41,11 +42,15 @@ export const DungeonColosseumModal: React.FC<DungeonColosseumModalProps> = ({
         <div className="modal-header">
           <div className="modal-title">
             <Award size={18} />
-            <span>지하 던전 & 콜로세움 아레나</span>
+            <span>지하 던전 (350층) & 콜로세움 (1,000명 실매칭)</span>
           </div>
-          <button className="modal-close" onClick={onClose}>
-            닫기
-          </button>
+          <div className="row">
+            <span className="res-chip">피닉스 깃털 {state.phoenixFeathers}</span>
+            <span className="res-chip">콜로세움 코인 {state.colosseum.coins}</span>
+            <button className="modal-close" onClick={onClose}>
+              닫기
+            </button>
+          </div>
         </div>
 
         <div className="modal-body col" style={{ gap: 12 }}>
@@ -54,17 +59,16 @@ export const DungeonColosseumModal: React.FC<DungeonColosseumModalProps> = ({
               className={`tab-btn ${tab === 'dungeon' ? 'active' : ''}`}
               onClick={() => setTab('dungeon')}
             >
-              지하 던전 (최고 {state.dungeon.highestFloor}층)
+              지하 던전 (최고 {state.dungeon.highestFloor}/350층)
             </button>
             <button
               className={`tab-btn ${tab === 'colosseum' ? 'active' : ''}`}
               onClick={() => setTab('colosseum')}
             >
-              콜로세움 ({curTier.name})
+              콜로세움 ({curTier.name} · RP {state.colosseum.rating})
             </button>
           </div>
 
-          {/* 5-Hunter Party Selector */}
           <div className="card col">
             <div className="row-between">
               <strong>
@@ -98,10 +102,15 @@ export const DungeonColosseumModal: React.FC<DungeonColosseumModalProps> = ({
 
           {tab === 'dungeon' && (
             <div className="grid-2">
-              <div className="card col" style={{ gap: 10 }}>
-                <div className="row">
-                  <Skull size={16} color="#fb923c" />
-                  <strong>지하 100층 던전 도전</strong>
+              <div className="card col" style={{ gap: 8 }}>
+                <div className="row-between">
+                  <div className="row">
+                    <Skull size={16} color="#fb923c" />
+                    <strong>지하 350층 던전 도전</strong>
+                  </div>
+                  <span style={{ fontSize: 11, color: '#4ade80', fontWeight: 700 }}>
+                    125층+ 영구 버프: 공/방 +{dungeonPermBuff.toFixed(1)}%
+                  </span>
                 </div>
                 {state.buildings.dungeon_gate.level < 1 ? (
                   <div style={{ color: '#fca5a5', fontSize: 12 }}>
@@ -109,42 +118,51 @@ export const DungeonColosseumModal: React.FC<DungeonColosseumModalProps> = ({
                   </div>
                 ) : (
                   <>
-                    <div className="row">
-                      <span>도전 층수:</span>
-                      <button
-                        className="btn btn-sm"
-                        onClick={() => setTargetFloor(Math.max(1, targetFloor - 1))}
-                      >
-                        -1
-                      </button>
-                      <strong style={{ fontSize: 16, color: '#fde047', minWidth: 44, textAlign: 'center' }}>
+                    <div className="row" style={{ flexWrap: 'wrap' }}>
+                      <button className="btn btn-sm" onClick={() => setTargetFloor(Math.max(1, targetFloor - 10))}>-10</button>
+                      <button className="btn btn-sm" onClick={() => setTargetFloor(Math.max(1, targetFloor - 1))}>-1</button>
+                      <strong style={{ fontSize: 16, color: '#fde047', minWidth: 52, textAlign: 'center' }}>
                         {targetFloor}층
                       </strong>
                       <button
                         className="btn btn-sm"
                         onClick={() =>
-                          setTargetFloor(Math.min(Math.min(100, state.dungeon.highestFloor + 1), targetFloor + 1))
+                          setTargetFloor(Math.min(Math.min(350, state.dungeon.highestFloor + 1), targetFloor + 1))
                         }
                       >
                         +1
                       </button>
                       <button
                         className="btn btn-sm btn-blue"
-                        onClick={() => setTargetFloor(Math.min(100, state.dungeon.highestFloor + 1))}
+                        onClick={() => setTargetFloor(Math.min(350, state.dungeon.highestFloor + 1))}
                       >
-                        다음 신규층 ({Math.min(100, state.dungeon.highestFloor + 1)}F)
+                        신규층 ({Math.min(350, state.dungeon.highestFloor + 1)}F)
                       </button>
                     </div>
+                    <div className="row" style={{ flexWrap: 'wrap', gap: 4 }}>
+                      <span className="muted" style={{ fontSize: 10 }}>투구 파밍 구간:</span>
+                      {[126, 176, 276, 326].map((f) => (
+                        <button
+                          key={f}
+                          className="btn btn-sm"
+                          style={{ padding: '2px 6px', fontSize: 10 }}
+                          disabled={state.dungeon.highestFloor + 1 < f}
+                          onClick={() => setTargetFloor(f)}
+                        >
+                          {f}F
+                        </button>
+                      ))}
+                    </div>
                     <div className="muted" style={{ fontSize: 11 }}>
-                      권장 전투력: ~{Math.round(420 * Math.pow(1.24, targetFloor - 1)).toLocaleString()} ·
-                      보상: 보석, 강화석, 골드, (5층마다 축복의 돌 확정!)
+                      권장 전투력: ~{Math.round(420 * Math.pow(1.068, targetFloor - 1)).toLocaleString()} ·
+                      보상: <strong>피닉스 깃털</strong>, 보석, 강화석, (10층마다 파라곤 인장 · 126F+ 고등급 투구!)
                     </div>
                     <button
                       className="btn btn-gold"
                       onClick={() => {
                         onRunDungeon(targetFloor)
                         if (targetFloor === state.dungeon.highestFloor + 1) {
-                          setTargetFloor(Math.min(100, targetFloor + 1))
+                          setTargetFloor(Math.min(350, targetFloor + 1))
                         }
                       }}
                     >
@@ -191,11 +209,7 @@ export const DungeonColosseumModal: React.FC<DungeonColosseumModalProps> = ({
                 </div>
                 <div className="muted" style={{ fontSize: 11 }}>
                   전적: {state.colosseum.wins}승 {state.colosseum.losses}패 · 레이팅{' '}
-                  {state.colosseum.rating} · 보유 코인 {state.colosseum.coins}
-                </div>
-                <div className="muted" style={{ fontSize: 11 }}>
-                  상대 길드 권장 전투력: ~{curTier.powerReq.toLocaleString()} · 승리 보상: 보석 +
-                  {curTier.gemReward} (3승마다 리그 승급!)
+                  {state.colosseum.rating} · 보유 코인 {state.colosseum.coins} (대장간에서 뮬니르·우라노스 제작!)
                 </div>
                 {state.buildings.colosseum.level < 1 ? (
                   <div style={{ color: '#fca5a5', fontSize: 12 }}>
@@ -203,7 +217,7 @@ export const DungeonColosseumModal: React.FC<DungeonColosseumModalProps> = ({
                   </div>
                 ) : (
                   <button className="btn btn-red" onClick={onRunColosseum}>
-                    <Swords size={14} /> 5대5 아레나 결투 시작!
+                    <Swords size={14} /> AI 촌장 실매칭 결투!
                   </button>
                 )}
               </div>

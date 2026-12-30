@@ -30,7 +30,9 @@ import type {
   ScrollType,
   SoulMastery,
 } from '../types/game'
+import { getTodayEvent } from '../data/endgame'
 import { findRealColosseumOpponent, formatAiClassTag } from './aiServer'
+import { hasSwindlerInTown } from './endgameActions'
 import {
   computeHunterStats,
   craftEquipment,
@@ -148,9 +150,12 @@ export function summonWithScroll(
   if (state.waitingHunters.length > 12) {
     state.waitingHunters = state.waitingHunters.slice(0, 12)
   }
+  const dayEv = getTodayEvent(state.dayCount)
+  const gainedBooks = count * dayEv.techBookMult
+  state.techBooks += gainedBooks
   return {
     ok: true,
-    message: `${SCROLL_META[scrollType].name} ${count}회 소환 완료! 대기소에서 영입하세요.`,
+    message: `${SCROLL_META[scrollType].name} ${count}회 소환 완료! (+비법서 ${gainedBooks}개)`,
     data: summoned,
   }
 }
@@ -166,12 +171,23 @@ export function banishHunter(state: GameState, hunterId: string): ActionResult {
     const item = state.equipmentInventory.find((e) => e.id === eqId)
     if (item) item.equippedBy = undefined
   }
+  // Authentic EHT rule: refund slot engravings when banishing hunter!
+  const refundedEngraves = Object.values(hunter.slotEngravings ?? {}).filter(Boolean).length
+  state.engraveStones += refundedEngraves
+  if (hunter.ridingPetId) {
+    const pet = state.ranch.pets.find((p) => p.id === hunter.ridingPetId)
+    if (pet) pet.mountedByHunterId = undefined
+  }
+
   state.hunters = state.hunters.filter((h) => h.id !== hunterId)
   state.dungeon.currentPartyIds = state.dungeon.currentPartyIds.filter((id) => id !== hunterId)
   state.colosseum.partyIds = state.colosseum.partyIds.filter((id) => id !== hunterId)
-  const refund = hunter.rank === 'legendary' ? 40 : hunter.rank === 'heroic' ? 20 : 8
+  const refund = hunter.rank === 'ultimate' ? 60 : hunter.rank === 'legendary' ? 40 : hunter.rank === 'heroic' ? 20 : 8
   state.gems += refund
-  return { ok: true, message: `${hunter.name} 추방 완료 (보석 +${refund} 환급)` }
+  return {
+    ok: true,
+    message: `${hunter.name} 추방 완료 (보석 +${refund}${refundedEngraves > 0 ? `, 각인석 +${refundedEngraves} 반환` : ''})`,
+  }
 }
 
 export function assignHunterZone(
@@ -469,6 +485,18 @@ export function equipItemAction(
     return { ok: false, message: '해당 직업이 장착할 수 없는 무기입니다.' }
   }
 
+  // Authentic EHT rule: Max 2 Unique items equipped per hunter!
+  if (item.isUnique) {
+    const prevIdInSlot = hunter.equipment[item.slot]
+    const currentUniques = Object.entries(hunter.equipment)
+      .filter(([s, id]) => s !== item.slot && id && id !== prevIdInSlot)
+      .map(([, id]) => state.equipmentInventory.find((e) => e.id === id))
+      .filter((e) => e?.isUnique).length
+    if (currentUniques >= 2) {
+      return { ok: false, message: '유니크 장비는 헌터당 최대 2개까지만 장착할 수 있습니다 (원본 규칙)!' }
+    }
+  }
+
   if (item.equippedBy && item.equippedBy !== hunterId) {
     const prevOwner = state.hunters.find((h) => h.id === item.equippedBy)
     if (prevOwner && prevOwner.equipment[item.slot] === item.id) {
@@ -528,8 +556,13 @@ export function enhanceItemAction(
   if (item.enhanceLevel >= 20) return { ok: false, message: '이미 +20 최대 강화입니다!' }
 
   const rule = getEnhanceRule(item.enhanceLevel, state.buildings.anvil.level)
-  if (state.enhanceStones < rule.stoneCost) {
-    return { ok: false, message: `강화석이 부족합니다. (${state.enhanceStones}/${rule.stoneCost})` }
+  const dayEv = getTodayEvent(state.dayCount)
+  const swindlerBonus = hasSwindlerInTown(state) ? 0.05 : 0
+  const stoneCost = Math.max(1, rule.stoneCost - (dayEv.enhanceBonus > 0 ? 1 : 0))
+  const finalRate = Math.min(0.99, rule.successRate + dayEv.enhanceBonus + swindlerBonus)
+
+  if (state.enhanceStones < stoneCost) {
+    return { ok: false, message: `강화석이 부족합니다. (${state.enhanceStones}/${stoneCost})` }
   }
   if (state.townGold < rule.goldCost) {
     return { ok: false, message: `골드가 부족합니다. (${rule.goldCost.toLocaleString()}G)` }
@@ -538,12 +571,12 @@ export function enhanceItemAction(
     return { ok: false, message: '축복의 돌이 부족합니다.' }
   }
 
-  state.enhanceStones -= rule.stoneCost
+  state.enhanceStones -= stoneCost
   state.townGold -= rule.goldCost
   if (useBlessing) state.blessingStones -= 1
 
   const roll = Math.random()
-  if (roll <= rule.successRate) {
+  if (roll <= finalRate) {
     item.enhanceLevel += 1
     state.stats.enhancementsSucceeded += 1
     return { ok: true, message: `강화 대성공! ${item.name} +${item.enhanceLevel}` }
@@ -631,9 +664,9 @@ export function runDungeonFloor(state: GameState, floor: number): ActionResult {
   const activeParty = party.length > 0 ? party.slice(0, 5) : state.hunters.slice(0, 5)
   if (activeParty.length === 0) return { ok: false, message: '출전할 헌터가 없습니다.' }
 
-  const floorPower = Math.round(420 * Math.pow(1.24, floor - 1))
-  let enemyHp = Math.round(650 * Math.pow(1.26, floor - 1))
-  const enemyAtk = Math.round(28 * Math.pow(1.21, floor - 1))
+  const floorPower = Math.round(420 * Math.pow(1.068, floor - 1))
+  let enemyHp = Math.round(650 * Math.pow(1.072, floor - 1))
+  const enemyAtk = Math.round(28 * Math.pow(1.058, floor - 1))
   const enemyName =
     floor % 10 === 0
       ? `[층 보스] 지하 미궁 수호자 ${floor}F`
@@ -685,26 +718,37 @@ export function runDungeonFloor(state: GameState, floor: number): ActionResult {
 
   if (victory) {
     const isFirstClear = floor > state.dungeon.highestFloor
-    if (isFirstClear) state.dungeon.highestFloor = floor
+    if (isFirstClear) state.dungeon.highestFloor = Math.min(350, floor)
     state.dungeon.totalClears += 1
 
-    const gemReward = (isFirstClear ? 22 : 6) + Math.floor(floor * 1.4)
-    const stoneReward = 3 + Math.floor(floor * 0.7)
-    const goldReward = Math.round(350 * Math.pow(1.18, floor - 1))
+    const gemReward = (isFirstClear ? 22 : 6) + Math.floor(floor * 0.9)
+    const stoneReward = 3 + Math.floor(floor * 0.5)
+    const featherReward = 2 + Math.floor(floor * 0.25)
+    const goldReward = Math.round(350 * Math.pow(1.06, Math.min(200, floor - 1)))
     const gotBlessing = floor % 5 === 0 || Math.random() < 0.2
     const gotSeal = floor % 10 === 0
 
     state.gems += gemReward
     state.enhanceStones += stoneReward
+    state.phoenixFeathers += featherReward
     state.townGold += goldReward
     if (gotBlessing) state.blessingStones += 1
     if (gotSeal) state.paragonSeals += 1
 
+    // Authentic Helmet Farming Floors (126F Ancient, 176F Primal, 276F Origin, 326F Chaos)!
+    let helmNote = ''
+    if (floor >= 126 && (floor === 126 || floor === 176 || floor === 276 || floor === 326 || Math.random() < 0.25)) {
+      const helmTier = floor >= 326 ? 6 : floor >= 276 ? 5 : floor >= 176 ? 4 : 3
+      const helm = craftEquipment('helm', helmTier, Math.max(8, state.buildings.forge.level), undefined, 'heroic')
+      state.equipmentInventory.unshift(helm)
+      helmNote = `, 투구 [${helm.name}] 획득!`
+    }
+
     logs.push(
-      `★ ${floor}층 클리어 성공! 보상: +${goldReward.toLocaleString()}G, +${gemReward} 보석, +${stoneReward} 강화석${gotBlessing ? ', +1 축복석' : ''}${gotSeal ? ', +1 파라곤 인장' : ''}`
+      `★ ${floor}층 클리어! +${goldReward.toLocaleString()}G, +${gemReward} 보석, +${featherReward} 피닉스 깃털, +${stoneReward} 강화석${gotSeal ? ', +1 파라곤 인장' : ''}${helmNote}`
     )
     state.dungeon.lastBattleLog = logs.slice(-8)
-    return { ok: true, message: `던전 ${floor}층 클리어! (+${gemReward} 보석, +${stoneReward} 강화석)` }
+    return { ok: true, message: `던전 ${floor}층 클리어! (+${featherReward} 깃털, +${gemReward} 보석${helmNote})` }
   }
 
   logs.push(`✕ ${floor}층 공략 실패... 장비를 강화하거나 헌터를 성장시켜 재도전하세요.`)
@@ -845,6 +889,7 @@ export function sandboxAction(
     | 'unlock_torment'
     | 'spawn_gunner'
     | 'spawn_dark_knight'
+    | 'endgame_pack'
 ): ActionResult {
   const diff = DIFFICULTIES[state.difficultyIndex]
   switch (kind) {
@@ -931,5 +976,23 @@ export function sandboxAction(
       state.highestDifficultyUnlocked = Math.max(state.highestDifficultyUnlocked, 4)
       state.buildings.town_hall.level = Math.max(state.buildings.town_hall.level, 9)
       return { ok: true, message: '고행 난이도 & 타운홀 Lv.9 해금 완료! [사냥/보스]에서 고행으로 이동하면 5대 사냥터가 열립니다!' }
+    case 'endgame_pack':
+      state.phoenixFeathers += 120
+      state.sacredStones += 30
+      state.shiningSacredStones += 10
+      state.chaosSouls += 250
+      state.awakeningStones += 12
+      state.engraveStones += 12
+      state.techBooks += 50
+      state.shinyEggs += 10
+      state.petGrowthStones += 30
+      state.ranch.soulCrystals += 150
+      state.outpost.tokens += 120
+      state.colosseum.coins += 400
+      state.runeInventory.atk += 3
+      state.runeInventory.crit += 3
+      state.runeInventory.dmg_red += 3
+      state.runeInventory.boss += 3
+      return { ok: true, message: 'v2.0 엔드게임 종합 패키지 지급 완료! (깃털·신성돌·혼돈영혼·각성석·각인석·알·룬·토큰)' }
   }
 }

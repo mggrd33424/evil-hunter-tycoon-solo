@@ -426,6 +426,18 @@ export const EQUIP_SLOTS: Record<EquipSlot, EquipSlotDef> = {
     matBCount: 2,
     goldCostBase: 110,
   },
+  belt: {
+    slot: 'belt',
+    name: '벨트',
+    atkWeight: 6,
+    defWeight: 12,
+    hpWeight: 155,
+    matAKind: 'b',
+    matACount: 5,
+    matBKind: 'c',
+    matBCount: 3,
+    goldCostBase: 160,
+  },
   necklace: {
     slot: 'necklace',
     name: '목걸이',
@@ -458,6 +470,7 @@ export const EQUIP_SLOT_LIST: EquipSlot[] = [
   'helm',
   'gloves',
   'boots',
+  'belt',
   'necklace',
   'ring',
 ]
