@@ -16,10 +16,18 @@ import {
   HUNTER_RANK_META,
   STAT_GRADE_META,
   TRAIT_MAP,
+  getInfiniteReincBonusPct,
+  getMaxHunterLevel,
 } from '../data/hunters'
-import { HUNTING_ZONE_LIST } from '../data/world'
+import { HUNTING_ZONE_LIST, isZoneUnlocked } from '../data/world'
 import { computeHunterStats } from '../engine/hunterFactory'
-import type { EquipSlot, GameState, HuntingZoneId } from '../types/game'
+import type {
+  ClassBranch,
+  EquipSlot,
+  GameState,
+  HuntingZoneId,
+  ParagonNodes,
+} from '../types/game'
 
 interface HuntersModalProps {
   state: GameState
@@ -27,8 +35,12 @@ interface HuntersModalProps {
   onAssignZone: (hunterId: string, zoneId: HuntingZoneId) => void
   onEquipItem: (hunterId: string, itemId: string) => void
   onUnequipItem: (hunterId: string, slot: EquipSlot) => void
-  onUpgradeSkill: (hunterId: string, skillKey: 'active1Level' | 'active2Level' | 'passiveLevel') => void
-  onAdvanceClass: (hunterId: string, branch?: 'A' | 'B') => void
+  onUpgradeSkill: (
+    hunterId: string,
+    skillKey: 'active1Level' | 'active2Level' | 'passiveLevel' | 'transcendLevel'
+  ) => void
+  onAdvanceClass: (hunterId: string, branch?: ClassBranch) => void
+  onUpgradeParagon: (hunterId: string, nodeKey: keyof ParagonNodes) => void
   onReincarnate: (hunterId: string) => void
   onRerollTrait: (hunterId: string) => void
   onBanish: (hunterId: string) => void
@@ -53,6 +65,7 @@ export const HuntersModal: React.FC<HuntersModalProps> = ({
   onUnequipItem,
   onUpgradeSkill,
   onAdvanceClass,
+  onUpgradeParagon,
   onReincarnate,
   onRerollTrait,
   onBanish,
@@ -62,16 +75,23 @@ export const HuntersModal: React.FC<HuntersModalProps> = ({
   const [selectedId, setSelectedId] = useState<string>(
     initialHunterId ?? state.hunters[0]?.id ?? ''
   )
-  const [subTab, setSubTab] = useState<'overview' | 'equip' | 'skills'>('overview')
+  const [subTab, setSubTab] = useState<'overview' | 'equip' | 'skills' | 'paragon'>('overview')
   const [pickingSlot, setPickingSlot] = useState<EquipSlot | null>(null)
 
   const hunter = state.hunters.find((h) => h.id === selectedId) ?? state.hunters[0]
   if (!hunter) return null
 
   const stats = computeHunterStats(hunter, state)
-  const classDef = HUNTER_CLASSES[hunter.hunterClass]
+  const classDef = HUNTER_CLASSES[hunter.hunterClass] ?? HUNTER_CLASSES.berserker
   const rankMeta = HUNTER_RANK_META[hunter.rank]
   const trait = TRAIT_MAP[hunter.traitId]
+  const curMaxLv = getMaxHunterLevel(hunter.reincarnations)
+  const nextMaxLv = getMaxHunterLevel(hunter.reincarnations + 1)
+  const infBonusPct = getInfiniteReincBonusPct(hunter.reincarnations)
+  const reincCost =
+    hunter.reincarnations < 5
+      ? Math.floor(3000 * Math.pow(2.4, hunter.reincarnations))
+      : Math.floor(150000 * Math.pow(1.22, hunter.reincarnations - 5))
 
   const compatibleBagItems = pickingSlot
     ? state.equipmentInventory.filter(
@@ -90,9 +110,13 @@ export const HuntersModal: React.FC<HuntersModalProps> = ({
             <UserCheck size={18} />
             <span>헌터 관리 ({state.hunters.length}명)</span>
           </div>
-          <button className="modal-close" onClick={onClose}>
-            닫기
-          </button>
+          <div className="row">
+            <span className="res-chip">어둠의 영혼 {state.darkSouls.toLocaleString()}</span>
+            <span className="res-chip">파라곤 인장 {state.paragonSeals}</span>
+            <button className="modal-close" onClick={onClose}>
+              닫기
+            </button>
+          </div>
         </div>
 
         <div className="modal-body">
@@ -102,7 +126,7 @@ export const HuntersModal: React.FC<HuntersModalProps> = ({
               {state.hunters.map((h) => {
                 const s = computeHunterStats(h, state)
                 const rm = HUNTER_RANK_META[h.rank]
-                const cd = HUNTER_CLASSES[h.hunterClass]
+                const cd = HUNTER_CLASSES[h.hunterClass] ?? HUNTER_CLASSES.berserker
                 return (
                   <div
                     key={h.id}
@@ -124,7 +148,7 @@ export const HuntersModal: React.FC<HuntersModalProps> = ({
                         <strong>{h.name}</strong>
                       </div>
                       <span style={{ fontSize: 11, color: '#fde047', fontWeight: 700 }}>
-                        Lv.{h.level} {h.reincarnations > 0 ? `(${h.reincarnations}환)` : ''}
+                        Lv.{h.level}/{s.maxLevel} {h.reincarnations > 0 ? `(${h.reincarnations}환)` : ''}
                       </span>
                     </div>
                     <div className="row-between" style={{ marginTop: 4, fontSize: 11 }}>
@@ -147,10 +171,9 @@ export const HuntersModal: React.FC<HuntersModalProps> = ({
 
             {/* Right Detail Panel */}
             <div className="col" style={{ gap: 10 }}>
-              {/* Header Banner */}
               <div className="card row-between">
                 <div>
-                  <div className="row">
+                  <div className="row" style={{ flexWrap: 'wrap' }}>
                     <span
                       className="grade-badge"
                       style={{ color: rankMeta.color, borderColor: rankMeta.color }}
@@ -163,13 +186,12 @@ export const HuntersModal: React.FC<HuntersModalProps> = ({
                     </span>
                     {hunter.reincarnations > 0 && (
                       <span className="grade-badge" style={{ color: '#facc15' }}>
-                        {hunter.reincarnations}환생
+                        {hunter.reincarnations}환생 {infBonusPct > 0 ? `(내실 +${infBonusPct}%)` : ''}
                       </span>
                     )}
                   </div>
                   <div className="muted" style={{ fontSize: 11, marginTop: 4 }}>
-                    Lv.{hunter.level} (EXP {hunter.xp}/{hunter.xpToNext}) · 소지금{' '}
-                    {hunter.gold.toLocaleString()}G · 처치 {hunter.kills.toLocaleString()}마리
+                    Lv.{hunter.level}/{curMaxLv} (EXP {hunter.xp}/{hunter.xpToNext}) · 사거리 {stats.attackRange} · 받피감 {Math.round(stats.dmgReduction * 100)}% · 방무 {Math.round(stats.armorPen * 100)}%
                   </div>
                 </div>
                 <div className="row">
@@ -182,16 +204,12 @@ export const HuntersModal: React.FC<HuntersModalProps> = ({
                   >
                     <MapPin size={12} /> 위치
                   </button>
-                  <button
-                    className="btn btn-sm btn-red"
-                    onClick={() => onBanish(hunter.id)}
-                  >
+                  <button className="btn btn-sm btn-red" onClick={() => onBanish(hunter.id)}>
                     <Trash2 size={12} /> 추방
                   </button>
                 </div>
               </div>
 
-              {/* Sub-tabs */}
               <div className="modal-tabs" style={{ marginBottom: 0 }}>
                 <button
                   className={`tab-btn ${subTab === 'overview' ? 'active' : ''}`}
@@ -209,13 +227,18 @@ export const HuntersModal: React.FC<HuntersModalProps> = ({
                   className={`tab-btn ${subTab === 'skills' ? 'active' : ''}`}
                   onClick={() => setSubTab('skills')}
                 >
-                  스킬 · 전직 · 환생
+                  스킬 · 전직 · 무한 환생
+                </button>
+                <button
+                  className={`tab-btn ${subTab === 'paragon' ? 'active' : ''}`}
+                  onClick={() => setSubTab('paragon')}
+                >
+                  4차 파라곤 트리
                 </button>
               </div>
 
               {subTab === 'overview' && (
                 <div className="col" style={{ gap: 10 }}>
-                  {/* 4 Needs Bars */}
                   <div className="card grid-2" style={{ gap: 8 }}>
                     <div className="bar-row">
                       <span style={{ width: 48 }}>체력</span>
@@ -228,7 +251,7 @@ export const HuntersModal: React.FC<HuntersModalProps> = ({
                           }}
                         />
                       </div>
-                      <span style={{ width: 62, textAlign: 'right' }}>
+                      <span style={{ width: 70, textAlign: 'right' }}>
                         {Math.round(hunter.hp)}/{hunter.maxHp}
                       </span>
                     </div>
@@ -264,7 +287,6 @@ export const HuntersModal: React.FC<HuntersModalProps> = ({
                     </div>
                   </div>
 
-                  {/* Color Stat Grades & Final Combat Stats */}
                   <div className="card col">
                     <div className="row-between">
                       <strong>기본 잠재력 등급 (원본 색깔 등급)</strong>
@@ -288,20 +310,16 @@ export const HuntersModal: React.FC<HuntersModalProps> = ({
                       <div>방어력: <strong style={{ color: '#93c5fd' }}>{stats.def.toLocaleString()}</strong></div>
                       <div>공격속도: <strong>{stats.atkSpd}/s</strong></div>
                       <div>치명타: <strong>{Math.round(stats.critChance * 100)}% (x{stats.critDmg.toFixed(2)})</strong></div>
-                      <div>회피율: <strong>{Math.round(stats.evaChance * 100)}%</strong></div>
-                      <div>흡혈: <strong style={{ color: '#4ade80' }}>{Math.round(stats.lifesteal * 100)}%</strong></div>
+                      <div>회피/받피감: <strong>{Math.round(stats.evaChance * 100)}% / {Math.round(stats.dmgReduction * 100)}%</strong></div>
+                      <div>흡혈/방무: <strong style={{ color: '#4ade80' }}>{Math.round(stats.lifesteal * 100)}% / {Math.round(stats.armorPen * 100)}%</strong></div>
                     </div>
                   </div>
 
-                  {/* Trait & Zone Assignment */}
                   <div className="grid-2">
                     <div className="card col">
                       <div className="row-between">
                         <strong>성격: [{trait?.name}]</strong>
-                        <button
-                          className="btn btn-sm btn-blue"
-                          onClick={() => onRerollTrait(hunter.id)}
-                        >
+                        <button className="btn btn-sm btn-blue" onClick={() => onRerollTrait(hunter.id)}>
                           <Dices size={12} /> 변경 ({state.traitPotions > 0 ? `비약 ${state.traitPotions}` : '25보석'})
                         </button>
                       </div>
@@ -309,17 +327,22 @@ export const HuntersModal: React.FC<HuntersModalProps> = ({
                     </div>
 
                     <div className="card col">
-                      <strong>사냥터 배치</strong>
-                      <div className="row" style={{ flexWrap: 'wrap' }}>
-                        {HUNTING_ZONE_LIST.map((z) => (
-                          <button
-                            key={z.id}
-                            className={`btn btn-sm ${hunter.assignedZone === z.id ? 'btn-gold' : ''}`}
-                            onClick={() => onAssignZone(hunter.id, z.id)}
-                          >
-                            제{z.index + 1}사냥터
-                          </button>
-                        ))}
+                      <strong>사냥터 배치 (5대 특화 구역)</strong>
+                      <div className="row" style={{ flexWrap: 'wrap', gap: 4 }}>
+                        {HUNTING_ZONE_LIST.map((z) => {
+                          const unlocked = isZoneUnlocked(z.id, state.difficultyIndex)
+                          return (
+                            <button
+                              key={z.id}
+                              className={`btn btn-sm ${hunter.assignedZone === z.id ? 'btn-gold' : ''}`}
+                              disabled={!unlocked}
+                              title={unlocked ? z.specialtyTag : '고행 난이도 해금'}
+                              onClick={() => onAssignZone(hunter.id, z.id)}
+                            >
+                              {unlocked ? `제${z.index + 1}` : `🔒${z.index + 1}`}
+                            </button>
+                          )
+                        })}
                       </div>
                     </div>
                   </div>
@@ -336,10 +359,7 @@ export const HuntersModal: React.FC<HuntersModalProps> = ({
                         : undefined
                       const rMeta = eq ? RARITY_META[eq.rarity] : null
                       return (
-                        <div
-                          key={slot}
-                          className={`card ${pickingSlot === slot ? 'selected' : ''}`}
-                        >
+                        <div key={slot} className={`card ${pickingSlot === slot ? 'selected' : ''}`}>
                           <div className="row-between">
                             <span className="muted" style={{ fontSize: 11 }}>
                               {EQUIP_SLOTS[slot].name}
@@ -378,7 +398,7 @@ export const HuntersModal: React.FC<HuntersModalProps> = ({
                             </div>
                           ) : (
                             <div className="muted" style={{ fontSize: 11, marginTop: 4 }}>
-                              미장착 (대장간에서 제작 가능)
+                              미장착
                             </div>
                           )}
                         </div>
@@ -389,11 +409,11 @@ export const HuntersModal: React.FC<HuntersModalProps> = ({
                   {pickingSlot && (
                     <div className="card col">
                       <strong style={{ color: '#fde047' }}>
-                        [{EQUIP_SLOTS[pickingSlot].name}] 장착 가능한 보관함 장비 ({compatibleBagItems.length})
+                        [{EQUIP_SLOTS[pickingSlot].name}] 보관함 장비 ({compatibleBagItems.length})
                       </strong>
                       {compatibleBagItems.length === 0 ? (
                         <div className="muted" style={{ fontSize: 11 }}>
-                          장착 가능한 미착용 장비가 없습니다. 대장간에서 제작하세요!
+                          장착 가능한 미착용 장비가 없습니다.
                         </div>
                       ) : (
                         <div className="grid-2" style={{ maxHeight: 150, overflowY: 'auto' }}>
@@ -430,19 +450,16 @@ export const HuntersModal: React.FC<HuntersModalProps> = ({
 
               {subTab === 'skills' && (
                 <div className="col" style={{ gap: 10 }}>
-                  {/* Class Skills (Academy) */}
+                  {/* Skills + 10-Reinc Transcend Skill */}
                   <div className="card col">
-                    <div className="row-between">
-                      <strong>
-                        <Sparkles size={13} style={{ verticalAlign: -2 }} /> 기술학교 스킬 (최대 Lv.
-                        {state.buildings.academy.level})
-                      </strong>
-                    </div>
+                    <strong>
+                      <Sparkles size={13} style={{ verticalAlign: -2 }} /> 기술학교 스킬 & 10환 초월기
+                    </strong>
                     {(
                       [
-                        { key: 'active1Level', title: classDef.active1.name, desc: classDef.active1.description, icon: <Swords size={13} /> },
-                        { key: 'active2Level', title: classDef.active2.name, desc: classDef.active2.description, icon: <Crown size={13} /> },
-                        { key: 'passiveLevel', title: `[패시브] ${classDef.passive.name}`, desc: classDef.passive.description, icon: <Shield size={13} /> },
+                        { key: 'active1Level', title: classDef.active1.name, desc: classDef.active1.description, icon: <Swords size={12} /> },
+                        { key: 'active2Level', title: classDef.active2.name, desc: classDef.active2.description, icon: <Crown size={12} /> },
+                        { key: 'passiveLevel', title: `[패시브] ${classDef.passive.name}`, desc: classDef.passive.description, icon: <Shield size={12} /> },
                       ] as const
                     ).map((sk) => {
                       const curLvl = hunter.skills[sk.key]
@@ -452,88 +469,190 @@ export const HuntersModal: React.FC<HuntersModalProps> = ({
                         curLvl < 10 &&
                         state.townGold >= cost
                       return (
-                        <div key={sk.key} className="row-between" style={{ padding: '4px 0' }}>
+                        <div key={sk.key} className="row-between" style={{ padding: '3px 0' }}>
                           <div>
                             <div style={{ fontWeight: 700, fontSize: 12 }}>
                               {sk.title} <span style={{ color: '#fde047' }}>Lv.{curLvl}</span>
                             </div>
-                            <div className="muted" style={{ fontSize: 11 }}>{sk.desc}</div>
+                            <div className="muted" style={{ fontSize: 10 }}>{sk.desc}</div>
                           </div>
                           <button
                             className={`btn btn-sm ${canUp ? 'btn-gold' : ''}`}
                             disabled={!canUp}
                             onClick={() => onUpgradeSkill(hunter.id, sk.key)}
                           >
-                            {curLvl >= 10 ? 'MAX' : `${cost.toLocaleString()}G 강화`}
+                            {curLvl >= 10 ? 'MAX' : `${cost.toLocaleString()}G`}
                           </button>
                         </div>
                       )
                     })}
+
+                    {/* 10-Reinc Transcend Ultimate */}
+                    <div
+                      className="row-between"
+                      style={{
+                        padding: '6px 8px',
+                        background: 'rgba(120, 53, 15, 0.28)',
+                        borderRadius: 4,
+                        border: '1px solid rgba(250, 204, 21, 0.35)',
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontWeight: 800, fontSize: 12, color: '#fde047' }}>
+                          ★ [10환 초월기] {classDef.transcendSkill.name} Lv.{hunter.skills.transcendLevel ?? 0}/5
+                        </div>
+                        <div className="muted" style={{ fontSize: 10 }}>
+                          {classDef.transcendSkill.description}
+                        </div>
+                      </div>
+                      <button
+                        className="btn btn-sm btn-gold"
+                        disabled={hunter.reincarnations < 10 || (hunter.skills.transcendLevel ?? 0) >= 5}
+                        onClick={() => onUpgradeSkill(hunter.id, 'transcendLevel')}
+                      >
+                        {hunter.reincarnations < 10
+                          ? '10환 해금'
+                          : (hunter.skills.transcendLevel ?? 0) >= 5
+                            ? 'MAX'
+                            : `영혼 ${40 + (hunter.skills.transcendLevel ?? 0) * 35}`}
+                      </button>
+                    </div>
                   </div>
 
-                  {/* 2nd / 3rd Class Advancement & Reincarnation */}
+                  {/* 2nd (3 Branches!) / 3rd / 4th Advancement & Infinite Reincarnation */}
                   <div className="grid-2">
                     <div className="card col">
-                      <strong>직업 전직 (수련장)</strong>
+                      <strong>직업 전직 (2차 3갈래 → 3차 → 4차 파라곤)</strong>
                       {hunter.advancementTier === 1 && (
-                        <>
-                          <p className="muted" style={{ fontSize: 11 }}>
-                            Lv.35 이상(또는 1환 이상) 시 <strong>{classDef.tier2Name}</strong>(으)로 2차 전직 (800G)
-                          </p>
-                          <button
-                            className="btn btn-gold"
-                            onClick={() => onAdvanceClass(hunter.id, 'A')}
-                          >
-                            2차 전직: {classDef.tier2Name}
-                          </button>
-                        </>
+                        <div className="col" style={{ gap: 5 }}>
+                          <div className="muted" style={{ fontSize: 10 }}>
+                            Lv.35 이상(또는 1환+) 시 3갈래 중 택1 (비용 800G)
+                          </div>
+                          {(['A', 'B', 'C'] as const).map((br) => {
+                            const sp = classDef.branches[br]
+                            return (
+                              <button
+                                key={br}
+                                className="btn btn-sm btn-gold"
+                                style={{ justifyContent: 'space-between', textAlign: 'left' }}
+                                onClick={() => onAdvanceClass(hunter.id, br)}
+                              >
+                                <span>{sp.tier2Name}</span>
+                                <span style={{ fontSize: 10, opacity: 0.9 }}>{sp.summary}</span>
+                              </button>
+                            )
+                          })}
+                        </div>
                       )}
                       {hunter.advancementTier === 2 && (
                         <>
                           <p className="muted" style={{ fontSize: 11 }}>
-                            Lv.70 이상(또는 1환 이상) 시 3차 분기 전직 가능 (4,500G)
+                            Lv.70 이상(또는 1환+) 시 최종 계열{' '}
+                            <strong style={{ color: '#fde047' }}>
+                              {classDef.branches[hunter.advancementBranch ?? 'A'].tier3Name}
+                            </strong>
+                            (으)로 3차 승급 (4,500G)
                           </p>
-                          <div className="col">
-                            <button
-                              className="btn btn-gold btn-sm"
-                              onClick={() => onAdvanceClass(hunter.id, 'A')}
-                            >
-                              {classDef.tier3A.name} ({classDef.tier3A.bonusDesc})
-                            </button>
-                            <button
-                              className="btn btn-blue btn-sm"
-                              onClick={() => onAdvanceClass(hunter.id, 'B')}
-                            >
-                              {classDef.tier3B.name} ({classDef.tier3B.bonusDesc})
-                            </button>
-                          </div>
+                          <button
+                            className="btn btn-gold btn-sm"
+                            onClick={() => onAdvanceClass(hunter.id, hunter.advancementBranch ?? 'A')}
+                          >
+                            3차 전직: {classDef.branches[hunter.advancementBranch ?? 'A'].tier3Name}
+                          </button>
                         </>
                       )}
                       {hunter.advancementTier === 3 && (
-                        <div style={{ color: '#4ade80', fontSize: 12, fontWeight: 700 }}>
-                          ★ 최종 3차 전직 [{hunter.advancementName}] 완료!
+                        <>
+                          <p className="muted" style={{ fontSize: 11 }}>
+                            5환생 달성 후 <strong>파라곤 인장 3개 + 25,000G</strong>로 4차 파라곤 각성!
+                          </p>
+                          <button
+                            className="btn btn-blue btn-sm"
+                            disabled={hunter.reincarnations < 5 || state.paragonSeals < 3}
+                            onClick={() => onAdvanceClass(hunter.id, hunter.advancementBranch ?? 'A')}
+                          >
+                            4차 파라곤 각성 ({classDef.paragonTitle})
+                          </button>
+                        </>
+                      )}
+                      {hunter.advancementTier === 4 && (
+                        <div style={{ color: '#38bdf8', fontSize: 12, fontWeight: 800 }}>
+                          ★ 4차 파라곤 [{classDef.paragonTitle}] 각성 완료! [4차 파라곤 트리] 탭에서 스킬을 개조하세요.
                         </div>
                       )}
                     </div>
 
                     <div className="card col">
                       <strong>
-                        <RefreshCw size={13} style={{ verticalAlign: -2 }} /> 환생 ({hunter.reincarnations}/5)
+                        <RefreshCw size={13} style={{ verticalAlign: -2 }} /> 무한 환생 (현재 {hunter.reincarnations}환 · 최대 Lv.{curMaxLv})
                       </strong>
-                      <p className="muted" style={{ fontSize: 11 }}>
-                        Lv.100 달성 시 환생하여 Lv.1부터 다시 성장하되, 모든 기본 스탯이 영구히 x1.68 증폭되며 보석 +30을 획득합니다!
-                      </p>
+                      <div className="muted" style={{ fontSize: 10, lineHeight: 1.45 }}>
+                        • 0~5환: Lv.100 | 6~10환: +5씩 | 11~20환: +2씩 | 21환+: +1씩<br />
+                        • 마일스톤:{' '}
+                        <span style={{ whiteSpace: 'nowrap', color: hunter.reincarnations >= 5 ? '#4ade80' : undefined }}>5환(무한개방)</span> ·{' '}
+                        <span style={{ whiteSpace: 'nowrap', color: hunter.reincarnations >= 10 ? '#facc15' : undefined }}>10환(초월기)</span> ·{' '}
+                        <span style={{ whiteSpace: 'nowrap', color: hunter.reincarnations >= 15 ? '#38bdf8' : undefined }}>15환(쿨감/드랍)</span> ·{' '}
+                        <span style={{ whiteSpace: 'nowrap', color: hunter.reincarnations >= 20 ? '#fb7185' : undefined }}>20환(불사의의지)</span>
+                      </div>
                       <button
-                        className="btn btn-green"
-                        disabled={hunter.level < 100 || hunter.reincarnations >= 5}
+                        className="btn btn-green btn-sm"
+                        disabled={hunter.level < curMaxLv}
                         onClick={() => onReincarnate(hunter.id)}
                       >
-                        {hunter.reincarnations >= 5
-                          ? '최대 환생 달성'
-                          : `환생하기 (${Math.floor(3000 * Math.pow(2.4, hunter.reincarnations)).toLocaleString()}G)`}
+                        {hunter.reincarnations + 1}환생 (다음 최대 Lv.{nextMaxLv} · {reincCost.toLocaleString()}G)
                       </button>
                     </div>
                   </div>
+                </div>
+              )}
+
+              {subTab === 'paragon' && (
+                <div className="card col" style={{ gap: 10 }}>
+                  <div className="row-between">
+                    <strong style={{ color: '#38bdf8' }}>
+                      4차 파라곤 스킬 개조 트리 — {classDef.paragonTitle}
+                    </strong>
+                    <span className="res-chip">보유 파라곤 인장: {state.paragonSeals}개</span>
+                  </div>
+                  {hunter.advancementTier < 4 ? (
+                    <div className="muted" style={{ padding: 20, textAlign: 'center' }}>
+                      헌터가 <strong>5환생 + 3차 전직</strong> 달성 후 [스킬 · 전직 · 무한 환생] 탭에서 4차 파라곤 각성을 완료하면 개방됩니다!
+                    </div>
+                  ) : (
+                    <div className="grid-2">
+                      {(
+                        [
+                          { key: 'skillMod1', name: `★ ${classDef.paragonMod1Name}`, desc: classDef.paragonMod1Desc, max: 5 },
+                          { key: 'skillMod2', name: `★ ${classDef.paragonMod2Name}`, desc: classDef.paragonMod2Desc, max: 5 },
+                          { key: 'atkNode', name: '파라곤 공격력 증폭', desc: '공격력 +4.5%/Lv', max: 10 },
+                          { key: 'hpNode', name: '파라곤 생명력 증폭', desc: '최대 체력 +5%/Lv', max: 10 },
+                          { key: 'critDmgNode', name: '파라곤 치명타 피해', desc: '치명타 피해 +4%/Lv', max: 10 },
+                          { key: 'dmgRedNode', name: '파라곤 피해 감소', desc: '받는 피해 감소 +1.5%/Lv', max: 10 },
+                        ] as const
+                      ).map((node) => {
+                        const lv = hunter.paragon?.[node.key] ?? 0
+                        const sealCost = 1 + Math.floor(lv / 2)
+                        const isMax = lv >= node.max
+                        return (
+                          <div key={node.key} className="card row-between">
+                            <div>
+                              <strong style={{ fontSize: 12, color: '#fef08a' }}>
+                                {node.name} <span style={{ color: '#38bdf8' }}>Lv.{lv}/{node.max}</span>
+                              </strong>
+                              <div className="muted" style={{ fontSize: 10 }}>{node.desc}</div>
+                            </div>
+                            <button
+                              className="btn btn-sm btn-blue"
+                              disabled={isMax || state.paragonSeals < sealCost}
+                              onClick={() => onUpgradeParagon(hunter.id, node.key)}
+                            >
+                              {isMax ? 'MAX' : `인장 ${sealCost}`}
+                            </button>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
                 </div>
               )}
             </div>

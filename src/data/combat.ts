@@ -467,6 +467,8 @@ export const CLASS_WEAPON_NAMES: Record<HunterClass, string> = {
   paladin: '전투망치',
   ranger: '장궁',
   sorcerer: '지팡이',
+  dark_knight: '암흑창',
+  gunner: '총기',
 }
 
 export const RARITY_META: Record<

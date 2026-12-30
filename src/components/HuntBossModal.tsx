@@ -1,7 +1,7 @@
 import React from 'react'
-import { Flame, MapPin, ShieldAlert, Skull, Swords, Trophy } from 'lucide-react'
+import { Flame, Lock, MapPin, ShieldAlert, Skull, Swords, Trophy } from 'lucide-react'
 import { DIFFICULTIES } from '../data/combat'
-import { BOSS_ARENA, HUNTING_ZONE_LIST } from '../data/world'
+import { BOSS_ARENA, HUNTING_ZONE_LIST, isZoneUnlocked } from '../data/world'
 import type { GameState, HuntingZoneId } from '../types/game'
 
 interface HuntBossModalProps {
@@ -29,7 +29,7 @@ export const HuntBossModal: React.FC<HuntBossModalProps> = ({
         <div className="modal-header">
           <div className="modal-title">
             <Swords size={18} />
-            <span>사냥터 배치 · 필드 보스 · 난이도 승급</span>
+            <span>5대 특화 사냥터 · 필드 보스 · 난이도 승급</span>
           </div>
           <div className="row">
             <span className="res-chip" style={{ color: curDiff.color }}>
@@ -64,11 +64,11 @@ export const HuntBossModal: React.FC<HuntBossModalProps> = ({
                 )}
               </div>
               <div className="muted" style={{ fontSize: 11 }}>
-                보스 처치 시 <strong>{curDiff.materials[3].name}</strong>, 대량 보석, 강화석, 축복석 획득 및{' '}
+                보스 처치 시 <strong>{curDiff.materials[3].name}</strong>, 보석, 강화석, 축복석 획득 및{' '}
                 <strong>다음 난이도 해금!</strong>
               </div>
               <div style={{ fontSize: 11, color: '#fb923c' }}>
-                보유 뿔피리: <strong>{state.bossHorns}개</strong> (제3사냥터 조각 {state.bossHornFragments}/10)
+                보유 뿔피리: <strong>{state.bossHorns}개</strong> (제3사냥터 파멸의 땅 조각 {state.bossHornFragments}/10)
               </div>
             </div>
             <div className="row">
@@ -79,7 +79,7 @@ export const HuntBossModal: React.FC<HuntBossModalProps> = ({
                   onClose()
                 }}
               >
-                <MapPin size={12} /> 보스 제단 보기
+                <MapPin size={12} /> 보스 제단
               </button>
               <button
                 className="btn btn-red"
@@ -95,16 +95,29 @@ export const HuntBossModal: React.FC<HuntBossModalProps> = ({
             </div>
           </div>
 
-          {/* 3 Hunting Zones */}
+          {/* 5 Specialized Hunting Zones */}
           <div className="grid-3">
             {HUNTING_ZONE_LIST.map((z) => {
-              const mob = curDiff.zoneMonsters[z.index]
-              const mat = curDiff.materials[z.index]
+              const unlocked = isZoneUnlocked(z.id, state.difficultyIndex)
+              const mob = curDiff.zoneMonsters[Math.min(2, z.index)]
+              const mat = curDiff.materials[Math.min(2, z.index)]
               const assignedHunters = state.hunters.filter((h) => h.assignedZone === z.id)
               return (
-                <div key={z.id} className="card col">
+                <div
+                  key={z.id}
+                  className="card col"
+                  style={{ opacity: unlocked ? 1 : 0.72, borderColor: unlocked ? z.borderColor : '#57534e' }}
+                >
                   <div className="row-between">
-                    <strong style={{ color: '#fef08a', fontSize: 13 }}>{z.name}</strong>
+                    <div>
+                      <strong style={{ color: unlocked ? '#fef08a' : '#a8a29e', fontSize: 12 }}>
+                        {!unlocked && <Lock size={11} style={{ marginRight: 4, verticalAlign: -1 }} />}
+                        {z.name}
+                      </strong>
+                      <div style={{ fontSize: 10, color: '#38bdf8', fontWeight: 700 }}>
+                        {z.levelGuide} · {z.specialtyTag}
+                      </div>
+                    </div>
                     <button
                       className="icon-btn"
                       onClick={() => {
@@ -115,31 +128,36 @@ export const HuntBossModal: React.FC<HuntBossModalProps> = ({
                       <MapPin size={12} />
                     </button>
                   </div>
-                  <div className="muted" style={{ fontSize: 11 }}>
-                    출현 몬스터: <strong style={{ color: '#f8fafc' }}>{mob.name}</strong>
-                  </div>
-                  <div style={{ fontSize: 11, color: mat.color }}>
-                    드랍 재료: ● {mat.name} (보유 {state.materials[mat.id] ?? 0})
-                    {z.index === 2 && <span style={{ color: '#fb923c' }}> + 보스 뿔 조각</span>}
-                  </div>
-                  <div style={{ fontSize: 11, marginTop: 4 }}>
-                    배치된 헌터 ({assignedHunters.length}명):
-                  </div>
-                  <div className="row" style={{ flexWrap: 'wrap', gap: 4 }}>
-                    {state.hunters.map((h) => {
-                      const active = h.assignedZone === z.id
-                      return (
-                        <button
-                          key={h.id}
-                          className={`btn btn-sm ${active ? 'btn-gold' : ''}`}
-                          style={{ padding: '2px 6px', fontSize: 10 }}
-                          onClick={() => onAssignZone(h.id, z.id)}
-                        >
-                          {h.name}
-                        </button>
-                      )
-                    })}
-                  </div>
+
+                  <p className="muted" style={{ fontSize: 10, lineHeight: 1.4 }}>
+                    {z.subtitle}
+                  </p>
+
+                  {unlocked ? (
+                    <>
+                      <div className="muted" style={{ fontSize: 10 }}>
+                        출현: <strong style={{ color: '#f8fafc' }}>{z.index === 4 ? `[정예] 태초의 ${mob.name}` : z.index === 3 ? `심연의 ${mob.name}` : mob.name}</strong> · 재료{' '}
+                        <span style={{ color: mat.color }}>● {mat.name}</span>
+                      </div>
+                      <div style={{ fontSize: 10, marginTop: 2 }}>배치 ({assignedHunters.length}명):</div>
+                      <div className="row" style={{ flexWrap: 'wrap', gap: 4 }}>
+                        {state.hunters.map((h) => (
+                          <button
+                            key={h.id}
+                            className={`btn btn-sm ${h.assignedZone === z.id ? 'btn-gold' : ''}`}
+                            style={{ padding: '2px 6px', fontSize: 10 }}
+                            onClick={() => onAssignZone(h.id, z.id)}
+                          >
+                            {h.name}
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  ) : (
+                    <div style={{ color: '#f59e0b', fontSize: 11, fontWeight: 700, marginTop: 4 }}>
+                      🔒 [고행] 난이도 진입 시 개방됩니다!
+                    </div>
+                  )}
                 </div>
               )
             })}
@@ -149,9 +167,16 @@ export const HuntBossModal: React.FC<HuntBossModalProps> = ({
           <div className="card col">
             <div className="row">
               <Trophy size={15} color="#facc15" />
-              <strong>난이도 선택 & 승급 (쉬움 → 고행 부스트 III)</strong>
+              <strong>난이도 선택 & 승급 (쉬움 ~ 달인: 3개 구역 / 고행~: 5대 특화 사냥터 개방!)</strong>
             </div>
-            <div className="grid-4" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 8, marginTop: 4 }}>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+                gap: 8,
+                marginTop: 4,
+              }}
+            >
               {DIFFICULTIES.map((d) => {
                 const isCurrent = state.difficultyIndex === d.index
                 const bossClearedPrev = d.index <= state.highestDifficultyUnlocked
@@ -168,7 +193,8 @@ export const HuntBossModal: React.FC<HuntBossModalProps> = ({
                       <span className="muted" style={{ fontSize: 10 }}>{d.recommendedLevel}</span>
                     </div>
                     <div className="muted" style={{ fontSize: 10 }}>
-                      장비: [{d.equipSetName}] · 타운홀 Lv.{d.reqTownHallLevel}
+                      [{d.equipSetName}] · 타운홀 Lv.{d.reqTownHallLevel}
+                      {d.index === 4 && <span style={{ color: '#facc15' }}> · 5사냥터 개방!</span>}
                     </div>
                     <button
                       className={`btn btn-sm ${isCurrent ? 'btn-green' : canEnter ? 'btn-gold' : ''}`}

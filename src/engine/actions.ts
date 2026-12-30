@@ -5,23 +5,32 @@ import {
   MAIN_QUESTS,
   getEnhanceRule,
 } from '../data/combat'
-import { HUNTER_CLASSES, HUNTER_TRAITS, SCROLL_META } from '../data/hunters'
+import {
+  HUNTER_CLASSES,
+  HUNTER_TRAITS,
+  SCROLL_META,
+  getMaxHunterLevel,
+} from '../data/hunters'
 import {
   BUILDINGS,
   HUNTING_ZONE_LIST,
   getBuildingUpgradeCost,
   getMaxHunterCapacity,
+  isZoneUnlocked,
 } from '../data/world'
 import type {
   BuildingId,
+  ClassBranch,
   EquipSlot,
-  EquipmentItem,
   GameState,
   Hunter,
   HunterClass,
   HuntingZoneId,
+  ParagonNodes,
   ScrollType,
+  SoulMastery,
 } from '../types/game'
+import { findRealColosseumOpponent, formatAiClassTag } from './aiServer'
 import {
   computeHunterStats,
   craftEquipment,
@@ -136,7 +145,6 @@ export function summonWithScroll(
       expiresAt: state.stats.playTimeSeconds + 600,
     })
   }
-  // Keep up to 12 in waiting room after multi-summon
   if (state.waitingHunters.length > 12) {
     state.waitingHunters = state.waitingHunters.slice(0, 12)
   }
@@ -154,7 +162,6 @@ export function banishHunter(state: GameState, hunterId: string): ActionResult {
   const hunter = state.hunters.find((h) => h.id === hunterId)
   if (!hunter) return { ok: false, message: '헌터를 찾을 수 없습니다.' }
 
-  // Unequip all items safely back to inventory
   for (const eqId of Object.values(hunter.equipment)) {
     const item = state.equipmentInventory.find((e) => e.id === eqId)
     if (item) item.equippedBy = undefined
@@ -162,7 +169,6 @@ export function banishHunter(state: GameState, hunterId: string): ActionResult {
   state.hunters = state.hunters.filter((h) => h.id !== hunterId)
   state.dungeon.currentPartyIds = state.dungeon.currentPartyIds.filter((id) => id !== hunterId)
   state.colosseum.partyIds = state.colosseum.partyIds.filter((id) => id !== hunterId)
-  // Refund small gems on banish
   const refund = hunter.rank === 'legendary' ? 40 : hunter.rank === 'heroic' ? 20 : 8
   state.gems += refund
   return { ok: true, message: `${hunter.name} 추방 완료 (보석 +${refund} 환급)` }
@@ -175,6 +181,9 @@ export function assignHunterZone(
 ): ActionResult {
   const hunter = state.hunters.find((h) => h.id === hunterId)
   if (!hunter) return { ok: false, message: '헌터를 찾을 수 없습니다.' }
+  if (!isZoneUnlocked(zoneId, state.difficultyIndex)) {
+    return { ok: false, message: '제4·제5사냥터는 [고행] 난이도 진입 후 해금됩니다!' }
+  }
   hunter.assignedZone = zoneId
   if (hunter.aiState === 'hunting' || hunter.aiState === 'moving_to_zone') {
     hunter.targetMonsterId = undefined
@@ -201,10 +210,26 @@ export function rerollHunterTrait(state: GameState, hunterId: string): ActionRes
 export function upgradeHunterSkill(
   state: GameState,
   hunterId: string,
-  skillKey: 'active1Level' | 'active2Level' | 'passiveLevel'
+  skillKey: 'active1Level' | 'active2Level' | 'passiveLevel' | 'transcendLevel'
 ): ActionResult {
   const hunter = state.hunters.find((h) => h.id === hunterId)
   if (!hunter) return { ok: false, message: '헌터를 찾을 수 없습니다.' }
+
+  if (skillKey === 'transcendLevel') {
+    if (hunter.reincarnations < 10) {
+      return { ok: false, message: '초월 궁극기는 10환생 달성 시 해금됩니다!' }
+    }
+    const cur = hunter.skills.transcendLevel ?? 0
+    if (cur >= 5) return { ok: false, message: '초월 스킬이 이미 최대 레벨(Lv.5)입니다.' }
+    const soulCost = 40 + cur * 35
+    if (state.darkSouls < soulCost) {
+      return { ok: false, message: `어둠의 영혼이 부족합니다 (필요: ${soulCost}).` }
+    }
+    state.darkSouls -= soulCost
+    hunter.skills.transcendLevel = cur + 1
+    return { ok: true, message: `${hunter.name} 초월기 Lv.${cur + 1} 강화 완료!` }
+  }
+
   const academyLvl = Math.max(1, state.buildings.academy.level)
   const curLvl = hunter.skills[skillKey]
   if (curLvl >= academyLvl) {
@@ -221,10 +246,12 @@ export function upgradeHunterSkill(
   return { ok: true, message: `${hunter.name} 스킬 Lv.${hunter.skills[skillKey]} 강화 완료!` }
 }
 
+// Authentic 4-Stage EHT Class Advancement:
+// 1차 -> 2차 (3갈래 A/B/C 택1) -> 3차 (계열 승급) -> 4차 파라곤 (5환+ & 파라곤 인장)
 export function advanceHunterClass(
   state: GameState,
   hunterId: string,
-  branch: 'A' | 'B' = 'A'
+  branch: ClassBranch = 'A'
 ): ActionResult {
   const hunter = state.hunters.find((h) => h.id === hunterId)
   if (!hunter) return { ok: false, message: '헌터를 찾을 수 없습니다.' }
@@ -236,11 +263,13 @@ export function advanceHunterClass(
     }
     const cost = 800
     if (state.townGold < cost) return { ok: false, message: `골드가 부족합니다 (${cost}G).` }
+    const spec = classDef.branches[branch]
     state.townGold -= cost
     hunter.advancementTier = 2
-    hunter.advancementName = classDef.tier2Name
-    pushFloatText(state, hunter.x, hunter.y - 16, `2차 전직: ${classDef.tier2Name}!`, '#facc15', 1.3)
-    return { ok: true, message: `${hunter.name}이(가) [${classDef.tier2Name}](으)로 2차 전직했습니다!` }
+    hunter.advancementBranch = branch
+    hunter.advancementName = spec.tier2Name
+    pushFloatText(state, hunter.x, hunter.y - 16, `2차 전직: ${spec.tier2Name}!`, '#facc15', 1.3)
+    return { ok: true, message: `${hunter.name}이(가) [${spec.tier2Name}](으)로 2차 전직했습니다!` }
   }
 
   if (hunter.advancementTier === 2) {
@@ -249,27 +278,75 @@ export function advanceHunterClass(
     }
     const cost = 4500
     if (state.townGold < cost) return { ok: false, message: `골드가 부족합니다 (${cost.toLocaleString()}G).` }
+    const spec = classDef.branches[hunter.advancementBranch ?? 'A']
     state.townGold -= cost
     hunter.advancementTier = 3
-    hunter.advancementBranch = branch
-    hunter.advancementName = branch === 'B' ? classDef.tier3B.name : classDef.tier3A.name
-    pushFloatText(state, hunter.x, hunter.y - 16, `3차 전직: ${hunter.advancementName}!`, '#fb923c', 1.35)
-    return { ok: true, message: `${hunter.name}이(가) [${hunter.advancementName}](으)로 3차 전직했습니다!` }
+    hunter.advancementName = spec.tier3Name
+    pushFloatText(state, hunter.x, hunter.y - 16, `3차 전직: ${spec.tier3Name}!`, '#fb923c', 1.35)
+    return { ok: true, message: `${hunter.name}이(가) [${spec.tier3Name}](으)로 3차 승급했습니다!` }
   }
 
-  return { ok: false, message: '이미 최종 3차 전직을 완료했습니다.' }
+  if (hunter.advancementTier === 3) {
+    if (hunter.reincarnations < 5) {
+      return { ok: false, message: '4차 파라곤 전직은 5환생 이상 달성 시 해금됩니다!' }
+    }
+    const sealCost = 3
+    const goldCost = 25000
+    if (state.paragonSeals < sealCost) {
+      return { ok: false, message: `파라곤 인장이 부족합니다 (${state.paragonSeals}/${sealCost}). 태초의 격전지·연합 레이드·월드보스에서 획득하세요!` }
+    }
+    if (state.townGold < goldCost) {
+      return { ok: false, message: `골드가 부족합니다 (${goldCost.toLocaleString()}G).` }
+    }
+    state.paragonSeals -= sealCost
+    state.townGold -= goldCost
+    hunter.advancementTier = 4
+    hunter.advancementName = `${classDef.branches[hunter.advancementBranch ?? 'A'].tier3Name} · 파라곤`
+    pushFloatText(state, hunter.x, hunter.y - 20, `★ 4차 파라곤 각성!`, '#fde047', 1.45)
+    return { ok: true, message: `${hunter.name}이(가) [${classDef.paragonTitle}] 4차 파라곤에 도달했습니다!` }
+  }
+
+  return { ok: false, message: '이미 최종 4차 파라곤 각성을 완료했습니다.' }
 }
 
+export function upgradeParagonNode(
+  state: GameState,
+  hunterId: string,
+  nodeKey: keyof ParagonNodes
+): ActionResult {
+  const hunter = state.hunters.find((h) => h.id === hunterId)
+  if (!hunter) return { ok: false, message: '헌터를 찾을 수 없습니다.' }
+  if (hunter.advancementTier < 4) {
+    return { ok: false, message: '4차 파라곤 전직을 먼저 완료하세요!' }
+  }
+  const maxLvl = nodeKey === 'skillMod1' || nodeKey === 'skillMod2' ? 5 : 10
+  const cur = hunter.paragon[nodeKey] ?? 0
+  if (cur >= maxLvl) return { ok: false, message: '이미 최대 레벨입니다.' }
+
+  const sealCost = 1 + Math.floor(cur / 2)
+  if (state.paragonSeals < sealCost) {
+    return { ok: false, message: `파라곤 인장이 부족합니다 (필요: ${sealCost}개).` }
+  }
+  state.paragonSeals -= sealCost
+  hunter.paragon[nodeKey] = cur + 1
+  return { ok: true, message: `${hunter.name} 파라곤 노드 Lv.${cur + 1} 강화 완료!` }
+}
+
+// Infinite Reincarnation (0..5: MaxLv 100 | 6..10: +5 | 11..20: +2 | 21+: +1)
 export function reincarnateHunter(state: GameState, hunterId: string): ActionResult {
   const hunter = state.hunters.find((h) => h.id === hunterId)
   if (!hunter) return { ok: false, message: '헌터를 찾을 수 없습니다.' }
-  if (hunter.level < 100) {
-    return { ok: false, message: '환생은 Lv.100 달성 후 수련장에서 가능합니다.' }
+
+  const reqLv = getMaxHunterLevel(hunter.reincarnations)
+  if (hunter.level < reqLv) {
+    return { ok: false, message: `환생은 현재 최대 레벨(Lv.${reqLv}) 달성 후 가능합니다.` }
   }
-  if (hunter.reincarnations >= 5) {
-    return { ok: false, message: '이미 최대 5환생을 달성했습니다.' }
-  }
-  const cost = Math.floor(3000 * Math.pow(2.4, hunter.reincarnations))
+
+  const cost =
+    hunter.reincarnations < 5
+      ? Math.floor(3000 * Math.pow(2.4, hunter.reincarnations))
+      : Math.floor(150000 * Math.pow(1.22, hunter.reincarnations - 5))
+
   if (state.townGold < cost) {
     return { ok: false, message: `환생 비용이 부족합니다 (${cost.toLocaleString()}G).` }
   }
@@ -279,16 +356,57 @@ export function reincarnateHunter(state: GameState, hunterId: string): ActionRes
   hunter.level = 1
   hunter.xp = 0
   hunter.xpToNext = getXpToNext(1, hunter.reincarnations)
+
+  // Auto-unlock 10-reincarnation Transcend Skill at Lv.1!
+  let milestoneNote = ''
+  if (hunter.reincarnations === 5) {
+    milestoneNote = ' [5환 마일스톤: 무한 환생 개방 & 불멸의 투지!]'
+  } else if (hunter.reincarnations === 10) {
+    hunter.skills.transcendLevel = Math.max(1, hunter.skills.transcendLevel ?? 0)
+    milestoneNote = ` [10환 대초월: ${HUNTER_CLASSES[hunter.hunterClass].transcendSkill.name} 해금!]`
+  } else if (hunter.reincarnations === 15) {
+    milestoneNote = ' [15환 마일스톤: 쿨감 -8% & 재료 드랍 +10%!]'
+  } else if (hunter.reincarnations === 20) {
+    milestoneNote = ' [20환 신화 각성: 불사의 의지 해금!]'
+  }
+
+  const soulReward = hunter.reincarnations >= 5 ? 18 + hunter.reincarnations * 4 : 8
+  state.darkSouls += soulReward
+  state.gems += 30
+  state.stats.reincarnationsDone += 1
+
   const newStats = computeHunterStats(hunter, state)
   hunter.maxHp = newStats.maxHp
   hunter.hp = hunter.maxHp
-  state.gems += 30
-  state.stats.reincarnationsDone += 1
-  pushFloatText(state, hunter.x, hunter.y - 18, `${hunter.reincarnations}환생 달성!`, '#fde047', 1.4)
+  const nextMaxLv = getMaxHunterLevel(hunter.reincarnations)
+
+  pushFloatText(
+    state,
+    hunter.x,
+    hunter.y - 18,
+    `${hunter.reincarnations}환생! (최대 Lv.${nextMaxLv})`,
+    '#fde047',
+    1.4
+  )
   return {
     ok: true,
-    message: `${hunter.name} ${hunter.reincarnations}환생 성공! 영구 스탯 대폭 상승 (+30 보석)`,
+    message: `${hunter.name} ${hunter.reincarnations}환생 성공! 최대 Lv.${nextMaxLv} 확장 (+30 보석, +${soulReward} 어둠의 영혼)${milestoneNote}`,
   }
+}
+
+export function upgradeSoulMastery(
+  state: GameState,
+  key: keyof SoulMastery
+): ActionResult {
+  const cur = state.soulMastery[key] ?? 0
+  if (cur >= 50) return { ok: false, message: '이미 최대 레벨(Lv.50)입니다.' }
+  const cost = Math.round(15 + cur * 12)
+  if (state.darkSouls < cost) {
+    return { ok: false, message: `어둠의 영혼이 부족합니다 (필요: ${cost}).` }
+  }
+  state.darkSouls -= cost
+  state.soulMastery[key] = cur + 1
+  return { ok: true, message: `어둠의 영혼 내실 Lv.${cur + 1} 강화 완료!` }
 }
 
 export function craftItemAction(
@@ -351,7 +469,6 @@ export function equipItemAction(
     return { ok: false, message: '해당 직업이 장착할 수 없는 무기입니다.' }
   }
 
-  // If currently equipped by another hunter, unequip from them
   if (item.equippedBy && item.equippedBy !== hunterId) {
     const prevOwner = state.hunters.find((h) => h.id === item.equippedBy)
     if (prevOwner && prevOwner.equipment[item.slot] === item.id) {
@@ -359,7 +476,6 @@ export function equipItemAction(
     }
   }
 
-  // Unequip hunter's previous item in that slot
   const prevItemId = hunter.equipment[item.slot]
   if (prevItemId) {
     const prevItem = state.equipmentInventory.find((e) => e.id === prevItemId)
@@ -450,7 +566,7 @@ export function summonFieldBoss(state: GameState): ActionResult {
     return { ok: false, message: '이미 필드 보스가 출현 중입니다!' }
   }
   if (state.bossHorns < 1) {
-    return { ok: false, message: '보스 소환 뿔피리가 부족합니다. (제3사냥터에서 조각 10개 수집)' }
+    return { ok: false, message: '보스 소환 뿔피리가 부족합니다. (제3사냥터 파멸의 땅에서 집중 드랍)' }
   }
   state.bossHorns -= 1
   const boss = spawnBossEntity(state.difficultyIndex)
@@ -490,16 +606,20 @@ export function changeDifficulty(state: GameState, targetIndex: number): ActionR
   state.activeBossId = null
   state.monsters = []
   for (const z of HUNTING_ZONE_LIST) {
+    if (!isZoneUnlocked(z.id, targetIndex)) continue
     for (let i = 0; i < z.maxMonsters; i++) {
       state.monsters.push(spawnZoneMonster(z.id, targetIndex))
     }
   }
   for (const h of state.hunters) {
     if (h.aiState === 'boss_raid') h.aiState = 'moving_to_zone'
+    if (!isZoneUnlocked(h.assignedZone, targetIndex)) h.assignedZone = 'zone_1'
   }
+  const zoneNotice =
+    targetIndex >= 4 ? ' ★ 제4사냥터(심연의 틈) & 제5사냥터(태초의 격전지) 개방!' : ''
   return {
     ok: true,
-    message: `마을 난이도가 [${target.name}](으)로 변경되었습니다! 새로운 몬스터와 [${target.equipSetName}] 장비가 해금됩니다.`,
+    message: `마을 난이도가 [${target.name}](으)로 변경되었습니다!${zoneNotice}`,
   }
 }
 
@@ -511,7 +631,6 @@ export function runDungeonFloor(state: GameState, floor: number): ActionResult {
   const activeParty = party.length > 0 ? party.slice(0, 5) : state.hunters.slice(0, 5)
   if (activeParty.length === 0) return { ok: false, message: '출전할 헌터가 없습니다.' }
 
-  // Simulate multi-round party battle vs Dungeon Floor monsters
   const floorPower = Math.round(420 * Math.pow(1.24, floor - 1))
   let enemyHp = Math.round(650 * Math.pow(1.26, floor - 1))
   const enemyAtk = Math.round(28 * Math.pow(1.21, floor - 1))
@@ -551,11 +670,13 @@ export function runDungeonFloor(state: GameState, floor: number): ActionResult {
       break
     }
 
-    // Enemy hits frontmost alive hunter
     const alive = partyStates.filter((p) => p.hp > 0)
     if (alive.length === 0) break
     const victim = alive[Math.floor(Math.random() * alive.length)]
-    const taken = Math.max(1, Math.round(enemyAtk - victim.stats.def * 0.45))
+    const taken = Math.max(
+      1,
+      Math.round((enemyAtk - victim.stats.def * 0.45) * (1 - victim.stats.dmgReduction))
+    )
     victim.hp -= taken
     if (victim.hp <= 0) {
       logs.push(`[${round}턴] ${victim.hunter.name}이(가) 쓰러졌습니다!`)
@@ -571,14 +692,16 @@ export function runDungeonFloor(state: GameState, floor: number): ActionResult {
     const stoneReward = 3 + Math.floor(floor * 0.7)
     const goldReward = Math.round(350 * Math.pow(1.18, floor - 1))
     const gotBlessing = floor % 5 === 0 || Math.random() < 0.2
+    const gotSeal = floor % 10 === 0
 
     state.gems += gemReward
     state.enhanceStones += stoneReward
     state.townGold += goldReward
     if (gotBlessing) state.blessingStones += 1
+    if (gotSeal) state.paragonSeals += 1
 
     logs.push(
-      `★ ${floor}층 클리어 성공! 보상: +${goldReward.toLocaleString()}G, +${gemReward} 보석, +${stoneReward} 강화석${gotBlessing ? ', +1 축복의 돌' : ''}`
+      `★ ${floor}층 클리어 성공! 보상: +${goldReward.toLocaleString()}G, +${gemReward} 보석, +${stoneReward} 강화석${gotBlessing ? ', +1 축복석' : ''}${gotSeal ? ', +1 파라곤 인장' : ''}`
     )
     state.dungeon.lastBattleLog = logs.slice(-8)
     return { ok: true, message: `던전 ${floor}층 클리어! (+${gemReward} 보석, +${stoneReward} 강화석)` }
@@ -589,6 +712,7 @@ export function runDungeonFloor(state: GameState, floor: number): ActionResult {
   return { ok: false, message: `던전 ${floor}층 공략에 실패했습니다.` }
 }
 
+// Real-Match Colosseum against the 1,000-AI Player Server!
 export function runColosseumMatch(state: GameState): ActionResult {
   if (state.buildings.colosseum.level < 1) {
     return { ok: false, message: '타운홀 Lv.2 달성 후 콜로세움을 먼저 건설하세요!' }
@@ -599,24 +723,29 @@ export function runColosseumMatch(state: GameState): ActionResult {
 
   const tier = COLOSSEUM_TIERS[state.colosseum.tierIndex]
   const myPower = activeParty.reduce((sum, h) => sum + computeHunterStats(h, state).combatPower, 0)
-  const enemyPower = Math.round(tier.powerReq * (0.88 + Math.random() * 0.26))
-  const rivalNames = ['검은 송곳니 길드', '진홍의 기사단', '황혼의 현자회', '폭풍의 사냥꾼단', '심연의 정복자']
-  const rival = rivalNames[Math.floor(Math.random() * rivalNames.length)]
+  const opponent = findRealColosseumOpponent(state)
+  const oppGuild = opponent.guildId
+    ? state.server.guilds.find((g) => g.id === opponent.guildId)
+    : undefined
+  const enemyPower = Math.round(opponent.townPower * (0.85 + Math.random() * 0.25))
 
-  const myRoll = myPower * (0.9 + Math.random() * 0.22)
+  const myRoll = myPower * (0.9 + Math.random() * 0.24)
   const win = myRoll >= enemyPower
 
+  const oppTag = oppGuild ? `[${oppGuild.name}] ` : ''
   const log = [
-    `=== [${tier.name}] VS ${rival} ===`,
+    `=== [${tier.name}] VS ${oppTag}${opponent.name} (${opponent.townName}) ===`,
+    `상대 에이스: ${formatAiClassTag(opponent)} · 상대 레이팅 ${opponent.colosseumRating}`,
     `아군 전투력 ${myPower.toLocaleString()} vs 상대 전투력 ${enemyPower.toLocaleString()}`,
   ]
 
   if (win) {
     state.colosseum.wins += 1
-    state.colosseum.rating += 35
+    state.colosseum.rating += 32
+    opponent.colosseumRating = Math.max(800, opponent.colosseumRating - 18)
     state.colosseum.coins += tier.coinReward
     state.gems += tier.gemReward
-    log.push(`★ 승리! +${tier.gemReward} 보석, +${tier.coinReward} 콜로세움 코인`)
+    log.push(`★ 승리! +${tier.gemReward} 보석, +${tier.coinReward} 코인 (내 레이팅 ${state.colosseum.rating})`)
 
     if (
       state.colosseum.tierIndex < COLOSSEUM_TIERS.length - 1 &&
@@ -627,14 +756,15 @@ export function runColosseumMatch(state: GameState): ActionResult {
       log.push(`▲ 승급! [${nextTier.name}] 달성 (전 헌터 공격력 +${nextTier.atkBuffPct}%)`)
     }
     state.colosseum.lastLog = log
-    return { ok: true, message: `콜로세움 승리! (+${tier.gemReward} 보석)` }
+    return { ok: true, message: `${opponent.name} 촌장에게 승리! (+${tier.gemReward} 보석)` }
   } else {
     state.colosseum.losses += 1
     state.colosseum.rating = Math.max(800, state.colosseum.rating - 15)
+    opponent.colosseumRating += 20
     state.colosseum.coins += Math.floor(tier.coinReward * 0.3)
-    log.push(`✕ 패배... 참가 보상 +${Math.floor(tier.coinReward * 0.3)} 코인 획득`)
+    log.push(`✕ 패배... 참가 보상 +${Math.floor(tier.coinReward * 0.3)} 코인`)
     state.colosseum.lastLog = log
-    return { ok: false, message: `${rival}에게 패배했습니다.` }
+    return { ok: false, message: `${opponent.name} 촌장에게 패배했습니다.` }
   }
 }
 
@@ -682,7 +812,6 @@ export function claimQuestAction(state: GameState, questId: string): ActionResul
   return { ok: true, message: `[${q.title}] 보상 수령 완료!` }
 }
 
-// Solo-friendly repeatable bounty: every 50 kills -> free 45 Gems + 1 Advanced Scroll + 1 Horn Fragment
 export function claimRepeatableBounty(state: GameState): ActionResult {
   const claimed = state.repeatableClaimCount['hunt_50'] ?? 0
   const needed = (claimed + 1) * 50
@@ -701,7 +830,6 @@ export function claimRepeatableBounty(state: GameState): ActionResult {
   return { ok: true, message: '솔로 현상금 수령! (+45 보석, 고급 초대장 1, 강화석 5, 보스 뿔 조각 3)' }
 }
 
-// Optional Solo Sandbox / Debug Actions
 export function sandboxAction(
   state: GameState,
   kind:
@@ -713,11 +841,15 @@ export function sandboxAction(
     | 'heal_all'
     | 'level_up_all'
     | 'boss_horn'
+    | 'souls_paragon'
+    | 'unlock_torment'
+    | 'spawn_gunner'
+    | 'spawn_dark_knight'
 ): ActionResult {
   const diff = DIFFICULTIES[state.difficultyIndex]
   switch (kind) {
     case 'gold':
-      state.townGold += Math.round(25000 * diff.goldScale)
+      state.townGold += Math.round(50000 * diff.goldScale)
       return { ok: true, message: '마을 골드 대량 지급 완료!' }
     case 'gems':
       state.gems += 1000
@@ -746,6 +878,28 @@ export function sandboxAction(
       })
       return { ok: true, message: `올보라 레전더리 헌터 [${leg.name}]이(가) 대기소에 도착했습니다!` }
     }
+    case 'spawn_gunner': {
+      const usedNames = new Set(state.hunters.map((h) => h.name))
+      const leg = createHunter('legendary', { forcedClass: 'gunner', forceLegendary: true, usedNames })
+      state.waitingHunters.unshift({
+        id: nextUid('wait'),
+        hunter: leg,
+        arrivedAt: state.stats.playTimeSeconds,
+        expiresAt: state.stats.playTimeSeconds + 999,
+      })
+      return { ok: true, message: `올보라 레전더리 거너 [${leg.name}]이(가) 대기소에 도착했습니다!` }
+    }
+    case 'spawn_dark_knight': {
+      const usedNames = new Set(state.hunters.map((h) => h.name))
+      const leg = createHunter('legendary', { forcedClass: 'dark_knight', forceLegendary: true, usedNames })
+      state.waitingHunters.unshift({
+        id: nextUid('wait'),
+        hunter: leg,
+        arrivedAt: state.stats.playTimeSeconds,
+        expiresAt: state.stats.playTimeSeconds + 999,
+      })
+      return { ok: true, message: `올보라 레전더리 다크나이트 [${leg.name}]이(가) 대기소에 도착했습니다!` }
+    }
     case 'heal_all':
       for (const h of state.hunters) {
         h.hp = h.maxHp
@@ -757,20 +911,25 @@ export function sandboxAction(
       return { ok: true, message: '모든 헌터 상태 완전 회복!' }
     case 'level_up_all':
       for (const h of state.hunters) {
-        h.level = Math.min(100, h.level + 10)
+        const maxLv = getMaxHunterLevel(h.reincarnations)
+        h.level = Math.min(maxLv, h.level + 25)
         h.xp = 0
         h.xpToNext = getXpToNext(h.level, h.reincarnations)
         const s = computeHunterStats(h, state)
         h.maxHp = s.maxHp
         h.hp = s.maxHp
       }
-      return { ok: true, message: '모든 헌터 레벨 +10 상승!' }
+      return { ok: true, message: '모든 헌터 레벨 +25 상승!' }
     case 'boss_horn':
       state.bossHorns += 3
       return { ok: true, message: '보스 뿔피리 +3 지급!' }
+    case 'souls_paragon':
+      state.darkSouls += 500
+      state.paragonSeals += 25
+      return { ok: true, message: '어둠의 영혼 +500 & 파라곤 인장 +25 지급!' }
+    case 'unlock_torment':
+      state.highestDifficultyUnlocked = Math.max(state.highestDifficultyUnlocked, 4)
+      state.buildings.town_hall.level = Math.max(state.buildings.town_hall.level, 9)
+      return { ok: true, message: '고행 난이도 & 타운홀 Lv.9 해금 완료! [사냥/보스]에서 고행으로 이동하면 5대 사냥터가 열립니다!' }
   }
-}
-
-export function getBestCraftableItemPreview(item: EquipmentItem): string {
-  return `${item.name} (+${item.enhanceLevel})`
 }

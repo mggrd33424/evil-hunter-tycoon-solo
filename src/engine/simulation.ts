@@ -1,14 +1,14 @@
-import { DIFFICULTIES, ALL_MATERIALS } from '../data/combat'
-import { HUNTER_CLASSES, TRAIT_MAP } from '../data/hunters'
+import { ALL_MATERIALS, DIFFICULTIES, EQUIP_SLOT_LIST } from '../data/combat'
+import { HUNTER_CLASSES, TRAIT_MAP, getMaxHunterLevel } from '../data/hunters'
 import {
   BOSS_ARENA,
   BUILDINGS,
   BUILDING_LIST,
   HUNTING_ZONES,
   HUNTING_ZONE_LIST,
-  WAITING_GATE_POS,
   getServicePrice,
   getServiceRestoreAmount,
+  isZoneUnlocked,
 } from '../data/world'
 import type {
   BuildingId,
@@ -20,8 +20,10 @@ import type {
   MonsterEntity,
   ProjectileEntity,
 } from '../types/game'
+import { createInitialServerEcosystem, getPlayerGuildBuffs, tickAiServer } from './aiServer'
 import {
   computeHunterStats,
+  craftEquipment,
   createHunter,
   getItemPowerScore,
   getXpToNext,
@@ -70,22 +72,31 @@ export function spawnZoneMonster(
 ): MonsterEntity {
   const zone = HUNTING_ZONES[zoneId]
   const diff = DIFFICULTIES[difficultyIndex] ?? DIFFICULTIES[0]
-  const tpl = diff.zoneMonsters[zone.index]
-  const mat = diff.materials[zone.index]
+  const baseIdx = Math.min(2, zone.index)
+  const tpl = diff.zoneMonsters[baseIdx]
+  const mat = diff.materials[Math.min(2, zone.index)]
 
   const x = zone.x + 42 + Math.random() * (zone.w - 84)
   const y = zone.y + 42 + Math.random() * (zone.h - 84)
 
-  const maxHp = Math.round(95 * diff.monsterScale * tpl.hpMult)
-  const atk = Math.round(13 * diff.monsterScale * tpl.atkMult)
-  const def = Math.round(4 * diff.monsterScale * tpl.defMult)
+  const isZone4 = zoneId === 'zone_4'
+  const isZone5 = zoneId === 'zone_5'
+
+  const zoneHpMult = isZone5 ? 2.4 : isZone4 ? 1.55 : 1.0
+  const zoneAtkMult = isZone5 ? 2.1 : isZone4 ? 1.45 : 1.0
+  const zoneDefMult = isZone5 ? 1.85 : isZone4 ? 1.5 : 1.0
+
+  const maxHp = Math.round(95 * diff.monsterScale * tpl.hpMult * zoneHpMult)
+  const atk = Math.round(13 * diff.monsterScale * tpl.atkMult * zoneAtkMult)
+  const def = Math.round(4 * diff.monsterScale * tpl.defMult * zoneDefMult)
 
   return {
     id: nextUid('mob'),
     templateId: tpl.id,
-    name: tpl.name,
+    name: isZone5 ? `[정예] 태초의 ${tpl.name}` : isZone4 ? `심연의 ${tpl.name}` : tpl.name,
     zoneId,
     isBoss: false,
+    isElite: isZone5,
     x,
     y,
     homeX: x,
@@ -96,13 +107,13 @@ export function spawnZoneMonster(
     def,
     atkSpd: tpl.atkSpd,
     attackCooldown: 0.6 + Math.random() * 0.6,
-    xpReward: Math.round((24 + zone.index * 14) * diff.xpScale),
-    goldReward: Math.round((10 + zone.index * 6) * diff.goldScale),
+    xpReward: Math.round((24 + zone.index * 13) * diff.xpScale * zone.xpMult),
+    goldReward: Math.round((10 + zone.index * 6) * diff.goldScale * zone.goldMult),
     dropMaterialId: mat.id,
-    spriteType: tpl.spriteType,
-    color: tpl.color,
-    accentColor: tpl.accentColor,
-    size: tpl.size,
+    spriteType: isZone5 ? 'golem' : isZone4 ? 'demon' : tpl.spriteType,
+    color: isZone5 ? '#d97706' : isZone4 ? '#0284c7' : tpl.color,
+    accentColor: isZone5 ? '#fef08a' : isZone4 ? '#7dd3fc' : tpl.accentColor,
+    size: isZone5 ? tpl.size * 1.32 : isZone4 ? tpl.size * 1.1 : tpl.size,
     hitFlash: 0,
     animPhase: Math.random() * Math.PI * 2,
   }
@@ -156,11 +167,12 @@ export function createInitialGameState(): GameState {
   }
 
   const usedNames = new Set<string>()
-  const starterClasses: ('berserker' | 'paladin' | 'ranger' | 'sorcerer')[] = [
+  // Showcase classic + Dark Knight + new Gunner right from Day 1!
+  const starterClasses: ('berserker' | 'paladin' | 'dark_knight' | 'gunner')[] = [
     'berserker',
     'paladin',
-    'ranger',
-    'sorcerer',
+    'dark_knight',
+    'gunner',
   ]
   const starterZones: HuntingZoneId[] = ['zone_1', 'zone_1', 'zone_2', 'zone_2']
 
@@ -168,37 +180,47 @@ export function createInitialGameState(): GameState {
     const h = createHunter('advanced', { forcedClass: cls, usedNames })
     usedNames.add(h.name)
     h.assignedZone = starterZones[i]
-    h.x = 920 + i * 52
-    h.y = 620 + (i % 2) * 38
+    h.x = 980 + i * 52
+    h.y = 650 + (i % 2) * 38
     return h
   })
 
-  const waiting1 = createHunter('normal', { usedNames })
+  const waiting1 = createHunter('advanced', { forcedClass: 'ranger', usedNames })
   usedNames.add(waiting1.name)
-  const waiting2 = createHunter('advanced', { usedNames })
+  const waiting2 = createHunter('advanced', { forcedClass: 'sorcerer', usedNames })
   usedNames.add(waiting2.name)
 
   const monsters: MonsterEntity[] = []
   for (const z of HUNTING_ZONE_LIST) {
+    if (!isZoneUnlocked(z.id, 0)) continue
     for (let i = 0; i < z.maxMonsters; i++) {
       monsters.push(spawnZoneMonster(z.id, 0))
     }
   }
 
   return {
-    version: 1,
+    version: 2,
     townName: '새벽의 헌터 마을',
     difficultyIndex: 0,
     highestDifficultyUnlocked: 0,
     dayTime: 0.28,
     dayCount: 1,
-    townGold: 1200,
-    gems: 260,
-    enhanceStones: 18,
+    townGold: 1500,
+    gems: 300,
+    enhanceStones: 20,
     blessingStones: 4,
     bossHorns: 1,
     bossHornFragments: 3,
     traitPotions: 3,
+    darkSouls: 0,
+    paragonSeals: 0,
+    soulMastery: {
+      atkLvl: 0,
+      defHpLvl: 0,
+      xpLvl: 0,
+      goldLvl: 0,
+      dropLvl: 0,
+    },
     scrolls: {
       normal: 3,
       advanced: 2,
@@ -236,8 +258,9 @@ export function createInitialGameState(): GameState {
       losses: 0,
       coins: 0,
       partyIds: hunters.map((h) => h.id),
-      lastLog: ['콜로세움에서 AI 라이벌 길드와 5대5 대결을 펼치세요!'],
+      lastLog: ['1,000명 AI 촌장들과 5대5 콜로세움 랭킹전을 펼치세요!'],
     },
+    server: createInitialServerEcosystem(),
     questsClaimed: {},
     repeatableClaimCount: {},
     stats: {
@@ -283,7 +306,7 @@ export function pushFloatText(
 }
 
 function pushProjectile(state: GameState, proj: Omit<ProjectileEntity, 'id'>) {
-  if (state.projectiles.length > 60) state.projectiles.shift()
+  if (state.projectiles.length > 65) state.projectiles.shift()
   state.projectiles.push({ id: nextUid('pr'), ...proj })
 }
 
@@ -314,7 +337,7 @@ function tryAutoEquipForHunter(hunter: Hunter, state: GameState) {
   }
 }
 
-function chooseNeededBuilding(hunter: Hunter, state: GameState): BuildingId | null {
+function chooseNeededBuilding(hunter: Hunter): BuildingId | null {
   const trait = TRAIT_MAP[hunter.traitId]
   const hpThreshold = trait?.fleeHpThreshold ?? 0.5
   const hpRatio = hunter.hp / Math.max(1, hunter.maxHp)
@@ -334,12 +357,15 @@ function applyBuildingService(hunter: Hunter, bId: BuildingId, state: GameState,
   const bState = state.buildings[bId]
   const level = Math.max(1, bState.level)
   const thBonus = 1 + (state.buildings.town_hall.level - 1) * 0.08
+  const guildBuffs = getPlayerGuildBuffs(state)
+  const goldMult = (1 + (state.soulMastery?.goldLvl ?? 0) * 0.03) * (1 + guildBuffs.goldPct / 100)
 
   if (bId === 'trading_post') {
     const entries = Object.entries(hunter.bag)
     let totalPaid = 0
     let totalItems = 0
-    const bonusMatChance = Math.min(0.6, (level - 1) * 0.05)
+    const bonusMatChance =
+      Math.min(0.75, (level - 1) * 0.05 + (state.soulMastery?.dropLvl ?? 0) * 0.02 + (hunter.reincarnations >= 15 ? 0.1 : 0))
 
     for (const [matId, qty] of entries) {
       if (qty <= 0) continue
@@ -353,8 +379,7 @@ function applyBuildingService(hunter: Hunter, bId: BuildingId, state: GameState,
     hunter.bag = {}
     if (totalItems > 0) {
       hunter.gold += totalPaid
-      // Town gets small brokerage commission + valuable crafting materials
-      const taxGold = Math.round(totalPaid * 0.25 * thBonus)
+      const taxGold = Math.round(totalPaid * 0.25 * thBonus * goldMult)
       state.townGold += taxGold
       state.stats.totalGoldEarned += taxGold
       bState.totalRevenue += taxGold
@@ -368,8 +393,7 @@ function applyBuildingService(hunter: Hunter, bId: BuildingId, state: GameState,
   const restore = getServiceRestoreAmount(bId, level)
   const actualPay = Math.min(hunter.gold, price)
   hunter.gold -= actualPay
-  // Town earns service price (plus guaranteed small subsidy if hunter was newly spawned/broke)
-  const townIncome = Math.round(Math.max(actualPay, Math.floor(price * 0.45)) * thBonus)
+  const townIncome = Math.round(Math.max(actualPay, Math.floor(price * 0.45)) * thBonus * goldMult)
   state.townGold += townIncome
   state.stats.totalGoldEarned += townIncome
   bState.totalRevenue += townIncome
@@ -393,13 +417,26 @@ function applyBuildingService(hunter: Hunter, bId: BuildingId, state: GameState,
 }
 
 function awardHunterXp(hunter: Hunter, rawXp: number, state: GameState, events?: SimEvents) {
-  if (hunter.level >= 100) return
+  const maxLv = getMaxHunterLevel(hunter.reincarnations)
   const trait = TRAIT_MAP[hunter.traitId]
   const trainingLvl = Math.max(1, state.buildings.training.level)
-  const xpMult = (trait?.xpMult ?? 1) * (1 + (trainingLvl - 1) * 0.14)
+  const guildBuffs = getPlayerGuildBuffs(state)
+  const soulXp = 1 + (state.soulMastery?.xpLvl ?? 0) * 0.03
+  const xpMult =
+    (trait?.xpMult ?? 1) * (1 + (trainingLvl - 1) * 0.14) * soulXp * (1 + guildBuffs.xpPct / 100)
+
+  // At max level with 5+ reincarnations, excess XP converts into Dark Souls (어둠의 영혼)!
+  if (hunter.level >= maxLv) {
+    if (hunter.reincarnations >= 5 && Math.random() < 0.35) {
+      const gained = 1 + Math.floor(state.difficultyIndex * 0.6)
+      state.darkSouls += gained
+    }
+    return
+  }
+
   hunter.xp += Math.round(rawXp * xpMult)
 
-  while (hunter.level < 100 && hunter.xp >= hunter.xpToNext) {
+  while (hunter.level < maxLv && hunter.xp >= hunter.xpToNext) {
     hunter.xp -= hunter.xpToNext
     hunter.level += 1
     hunter.xpToNext = getXpToNext(hunter.level, hunter.reincarnations)
@@ -419,21 +456,26 @@ function handleMonsterDeath(
 ) {
   killer.kills += 1
   state.stats.totalKills += 1
-  killer.gold += monster.goldReward
-  // Direct town hunt bounty tax
-  const townBounty = Math.round(monster.goldReward * 0.4)
+  const guildBuffs = getPlayerGuildBuffs(state)
+  const goldMult = (1 + (state.soulMastery?.goldLvl ?? 0) * 0.03) * (1 + guildBuffs.goldPct / 100)
+  const earnedGold = Math.round(monster.goldReward * goldMult)
+  killer.gold += earnedGold
+  const townBounty = Math.round(earnedGold * 0.4)
   state.townGold += townBounty
   state.stats.totalGoldEarned += townBounty
 
   awardHunterXp(killer, monster.xpReward, state, events)
 
-  // Material loot goes into hunter's bag (authentic EHT Trading Post loop)
-  const dropQty = monster.isBoss ? 5 : 1 + (Math.random() < 0.28 ? 1 : 0)
+  const dropBonus = (state.soulMastery?.dropLvl ?? 0) * 0.02 + (killer.reincarnations >= 15 ? 0.1 : 0)
+  const dropQty = monster.isBoss ? 5 : 1 + (Math.random() < 0.28 + dropBonus ? 1 : 0)
   killer.bag[monster.dropMaterialId] = (killer.bag[monster.dropMaterialId] ?? 0) + dropQty
 
-  // Zone 3 drops Boss Horn Fragments & occasional Enhance Stones
   if (!monster.isBoss) {
-    if (monster.zoneId === 'zone_3' && Math.random() < 0.24) {
+    const zoneDef = HUNTING_ZONES[monster.zoneId as HuntingZoneId]
+
+    // Horn fragments (heavily concentrated in Zone 3 파멸의 땅)
+    const hornChance = 0.12 * (zoneDef?.hornDropMult ?? 1)
+    if (Math.random() < hornChance) {
       state.bossHornFragments += 1
       if (state.bossHornFragments >= 10) {
         state.bossHornFragments -= 10
@@ -441,18 +483,74 @@ function handleMonsterDeath(
         pushFloatText(state, monster.x, monster.y - 14, '보스 뿔피리 완성!', '#f97316', 1.2)
       }
     }
-    if (Math.random() < 0.09) {
+
+    // Enhancement Stones (2x rate in Zone 2 망자의 땅)
+    const stoneChance = 0.085 * (zoneDef?.stoneDropMult ?? 1)
+    if (Math.random() < stoneChance) {
       state.enhanceStones += 1
       pushFloatText(state, monster.x, monster.y - 6, '+강화석', '#38bdf8', 0.9)
     }
-    if (Math.random() < 0.025) {
+
+    // Zone 4 (심연의 틈): Dark Souls + rare Gems / Blessing Stones / Trait Potions
+    if (monster.zoneId === 'zone_4') {
+      const souls = 2 + Math.floor(Math.random() * 3) + Math.max(0, state.difficultyIndex - 3)
+      state.darkSouls += souls
+      if (Math.random() < 0.35) {
+        pushFloatText(state, monster.x, monster.y - 10, `+${souls} 영혼`, '#a78bfa', 0.95)
+      }
+      if (Math.random() < 0.04) {
+        state.blessingStones += 1
+        pushFloatText(state, monster.x, monster.y - 18, '+축복의 돌!', '#fde047', 1.05)
+      } else if (Math.random() < 0.03) {
+        state.traitPotions += 1
+        pushFloatText(state, monster.x, monster.y - 18, '+성격 비약!', '#2dd4bf', 1.05)
+      }
+    }
+
+    // Zone 5 (태초의 격전지): Paragon Seals + Boss Material + Rare Finished Gear (0.8%~1.5%)
+    if (monster.zoneId === 'zone_5') {
+      if (Math.random() < 0.28) {
+        state.paragonSeals += 1
+        pushFloatText(state, monster.x, monster.y - 14, '+파라곤 인장!', '#facc15', 1.1)
+      }
+      const diff = DIFFICULTIES[state.difficultyIndex] ?? DIFFICULTIES[0]
+      if (Math.random() < 0.14) {
+        const bossMatId = diff.materials[3].id
+        state.materials[bossMatId] = (state.materials[bossMatId] ?? 0) + 1
+      }
+      // Deliberately restrained rare finished gear drop: 0.8% at Torment up to 1.5% at Boost III
+      const gearDropChance = Math.min(0.015, 0.008 + Math.max(0, state.difficultyIndex - 4) * 0.0023)
+      if (Math.random() < gearDropChance) {
+        const slot = EQUIP_SLOT_LIST[Math.floor(Math.random() * EQUIP_SLOT_LIST.length)]
+        const dropped = craftEquipment(
+          slot,
+          state.difficultyIndex,
+          Math.max(1, state.buildings.forge.level),
+          killer.hunterClass,
+          'heroic'
+        )
+        state.equipmentInventory.unshift(dropped)
+        pushFloatText(
+          state,
+          monster.x,
+          monster.y - 26,
+          `★ 완제품 드랍! [${dropped.name}]`,
+          '#facc15',
+          1.35
+        )
+      }
+    }
+
+    // Occasional Gem Drop (higher in Zone 4)
+    const gemChance = monster.zoneId === 'zone_4' ? 0.075 : 0.025
+    if (Math.random() < gemChance) {
       const gemDrop = 2 + state.difficultyIndex
       state.gems += gemDrop
       pushFloatText(state, monster.x, monster.y - 16, `+${gemDrop} 보석`, '#60a5fa', 1.05)
     }
     events?.onKill?.()
   } else {
-    // BOSS DEFEATED!
+    // FIELD BOSS DEFEATED!
     state.stats.bossesSlain += 1
     state.bossRaidActive = false
     state.activeBossId = null
@@ -463,12 +561,12 @@ function handleMonsterDeath(
     state.gems += gemBonus
     state.enhanceStones += stoneBonus
     state.blessingStones += 1
+    if (diffIdx >= 4) state.paragonSeals += 2
     state.townGold += goldBonus
     state.stats.totalGoldEarned += goldBonus
     state.materials[monster.dropMaterialId] =
       (state.materials[monster.dropMaterialId] ?? 0) + 4
 
-    // Share bonus XP to all alive hunters
     for (const h of state.hunters) {
       if (h.aiState !== 'dead') {
         awardHunterXp(h, Math.round(monster.xpReward * 0.65), state, events)
@@ -507,12 +605,20 @@ function dealHunterDamage(
 ) {
   const stats = computeHunterStats(hunter, state)
   const isCrit = Math.random() < stats.critChance
+
+  // Dark Knight Shade Javelin executes low-HP targets for bonus damage
+  const lowHpBonus =
+    hunter.hunterClass === 'dark_knight' && target.hp / Math.max(1, target.maxHp) < 0.4 ? 1.25 : 1.0
+
   const raw =
     stats.atk *
     powerMult *
+    lowHpBonus *
     (target.isBoss ? stats.bossDmgMult : 1) *
     (0.92 + Math.random() * 0.16)
-  const mitigated = Math.max(Math.round(raw * 0.2), Math.round(raw - target.def * 0.45))
+
+  const effectiveDef = target.def * (1 - stats.armorPen)
+  const mitigated = Math.max(Math.round(raw * 0.22), Math.round(raw - effectiveDef * 0.45))
   const finalDmg = Math.max(1, Math.round(isCrit ? mitigated * stats.critDmg : mitigated))
 
   target.hp -= finalDmg
@@ -553,12 +659,14 @@ export function tickSimulation(state: GameState, rawDt: number, events?: SimEven
   const dt = Math.min(0.12, rawDt) * state.gameSpeed
   state.stats.playTimeSeconds += dt
 
-  // Day/night progression (~90s per in-game day at 1x)
+  // Advance 1,000 AI Players & 40 Guilds Macro Server Simulation!
+  tickAiServer(state, dt)
+
+  // Day/night progression (~95s per in-game day at 1x)
   const prevDay = state.dayTime
   state.dayTime = (state.dayTime + dt / 95) % 1
   if (state.dayTime < prevDay) {
     state.dayCount += 1
-    // Daily solo reward: Gems + Boss Horn fragment
     const dailyGems = 12 + state.difficultyIndex * 5
     state.gems += dailyGems
     state.bossHornFragments += 2
@@ -609,24 +717,28 @@ export function tickSimulation(state: GameState, rawDt: number, events?: SimEven
     }
   }
 
-  // Ensure monsters populated in all 3 hunting zones
+  // Spawn monsters in all unlocked hunting zones
   for (const z of HUNTING_ZONE_LIST) {
+    if (!isZoneUnlocked(z.id, state.difficultyIndex)) continue
     const aliveInZone = state.monsters.filter((m) => !m.isBoss && m.zoneId === z.id && m.hp > 0)
-    if (aliveInZone.length < z.maxMonsters && Math.random() < dt * 1.4) {
+    if (aliveInZone.length < z.maxMonsters && Math.random() < dt * 1.45) {
       state.monsters.push(spawnZoneMonster(z.id, state.difficultyIndex))
     }
   }
 
-  // Remove dead monsters
   state.monsters = state.monsters.filter((m) => m.hp > 0)
 
-  // Reset building occupancy tracking
   for (const b of BUILDING_LIST) {
     state.buildings[b.id].occupiedBy = []
   }
 
   // Update Hunters AI & Combat
   for (const hunter of state.hunters) {
+    // Ensure assigned zone is unlocked (fallback to zone_1 if difficulty dropped below Torment)
+    if (!isZoneUnlocked(hunter.assignedZone, state.difficultyIndex)) {
+      hunter.assignedZone = 'zone_1'
+    }
+
     const stats = computeHunterStats(hunter, state)
     hunter.maxHp = stats.maxHp
     if (hunter.hp > hunter.maxHp) hunter.hp = hunter.maxHp
@@ -635,12 +747,13 @@ export function tickSimulation(state: GameState, rawDt: number, events?: SimEven
     if (hunter.attackCooldown > 0) hunter.attackCooldown -= dt
     if (hunter.skill1Cooldown > 0) hunter.skill1Cooldown -= dt
     if (hunter.skill2Cooldown > 0) hunter.skill2Cooldown -= dt
+    if (hunter.transcendCooldown > 0) hunter.transcendCooldown -= dt
+    if (hunter.undyingCooldown > 0) hunter.undyingCooldown -= dt
     if (hunter.attackSwingTimer > 0) hunter.attackSwingTimer -= dt
 
     const trait = TRAIT_MAP[hunter.traitId]
-    const decayMult = trait?.needDecayMult ?? 1
+    const decayMult = (trait?.needDecayMult ?? 1) * (hunter.reincarnations >= 5 ? 0.9 : 1.0)
 
-    // 1. Dead state -> wait at Sanctuary to resurrect
     if (hunter.aiState === 'dead') {
       hunter.x = BUILDINGS.sanctuary.doorX
       hunter.y = BUILDINGS.sanctuary.doorY
@@ -656,7 +769,6 @@ export function tickSimulation(state: GameState, rawDt: number, events?: SimEven
       continue
     }
 
-    // 2. Using a town building
     if (hunter.aiState === 'using_building' && hunter.targetBuilding) {
       const bId = hunter.targetBuilding
       state.buildings[bId].occupiedBy.push(hunter.id)
@@ -669,7 +781,6 @@ export function tickSimulation(state: GameState, rawDt: number, events?: SimEven
       continue
     }
 
-    // 3. Walking to a town building
     if (hunter.aiState === 'moving_to_building' && hunter.targetBuilding) {
       const bDef = BUILDINGS[hunter.targetBuilding]
       const arrived = moveToward(hunter, bDef.doorX, bDef.doorY, stats.moveSpd, dt)
@@ -680,9 +791,8 @@ export function tickSimulation(state: GameState, rawDt: number, events?: SimEven
       continue
     }
 
-    // 4. Town idle decision
     if (hunter.aiState === 'idle_town') {
-      const needed = chooseNeededBuilding(hunter, state)
+      const needed = chooseNeededBuilding(hunter)
       if (needed) {
         hunter.targetBuilding = needed
         hunter.aiState = 'moving_to_building'
@@ -696,7 +806,6 @@ export function tickSimulation(state: GameState, rawDt: number, events?: SimEven
       continue
     }
 
-    // If a Boss Raid begins while hunting/moving, rally to Boss!
     if (
       state.bossRaidActive &&
       state.activeBossId &&
@@ -706,7 +815,6 @@ export function tickSimulation(state: GameState, rawDt: number, events?: SimEven
       hunter.aiState = 'boss_raid'
     }
 
-    // 5. Moving to hunting zone
     if (hunter.aiState === 'moving_to_zone') {
       const zone = HUNTING_ZONES[hunter.assignedZone]
       const tx = zone.x + zone.w * 0.5
@@ -718,9 +826,7 @@ export function tickSimulation(state: GameState, rawDt: number, events?: SimEven
       continue
     }
 
-    // 6. Hunting or Boss Raid
     if (hunter.aiState === 'hunting' || hunter.aiState === 'boss_raid') {
-      // Decay needs gradually while fighting
       hunter.satiety = Math.max(0, hunter.satiety - dt * 1.15 * decayMult)
       hunter.mood = Math.max(0, hunter.mood - dt * 0.9 * decayMult)
       hunter.stamina = Math.max(0, hunter.stamina - dt * 1.05 * decayMult)
@@ -739,7 +845,6 @@ export function tickSimulation(state: GameState, rawDt: number, events?: SimEven
         continue
       }
 
-      // Find target monster
       let target: MonsterEntity | undefined
       if (hunter.aiState === 'boss_raid') {
         target = state.monsters.find((m) => m.id === state.activeBossId && m.hp > 0)
@@ -768,7 +873,11 @@ export function tickSimulation(state: GameState, rawDt: number, events?: SimEven
       if (!target) continue
 
       const classDef = HUNTER_CLASSES[hunter.hunterClass]
-      const desiredRange = classDef.range + (target.isBoss ? 26 : 0)
+      const branchSpec =
+        hunter.advancementTier >= 2 && hunter.advancementBranch
+          ? classDef.branches[hunter.advancementBranch]
+          : undefined
+      const desiredRange = stats.attackRange + (target.isBoss ? 26 : 0)
       const d = dist(hunter.x, hunter.y, target.x, target.y)
 
       if (d > desiredRange) {
@@ -777,19 +886,55 @@ export function tickSimulation(state: GameState, rawDt: number, events?: SimEven
         hunter.facing = target.x >= hunter.x ? 'right' : 'left'
         hunter.attackCooldown = 1 / stats.atkSpd
         hunter.attackSwingTimer = 0.24
+        const cdrMult = 1 - stats.cdr
+        const paragonSkillBoost = 1 + (hunter.paragon?.skillMod1 ?? 0) * 0.15
 
-        // Check Active Skill 2 -> Active Skill 1 -> Normal Attack
+        const canUseTranscend =
+          hunter.reincarnations >= 10 &&
+          (hunter.skills.transcendLevel ?? 0) > 0 &&
+          hunter.transcendCooldown <= 0
         const canUseSkill2 = hunter.skills.active2Level > 0 && hunter.skill2Cooldown <= 0
         const canUseSkill1 = hunter.skills.active1Level > 0 && hunter.skill1Cooldown <= 0
 
-        if (canUseSkill2) {
+        if (canUseTranscend) {
+          const sk = classDef.transcendSkill
+          hunter.transcendCooldown = sk.cooldown * cdrMult
+          const mult = (sk.basePower + (hunter.skills.transcendLevel - 1) * sk.perLevel) * paragonSkillBoost
+          if (hunter.hunterClass === 'paladin') {
+            hunter.hp = Math.min(stats.maxHp, hunter.hp + Math.round(stats.maxHp * 0.25))
+          }
+          pushProjectile(state, {
+            x: hunter.x,
+            y: hunter.y,
+            targetX: target.x,
+            targetY: target.y,
+            color: '#fde047',
+            kind:
+              hunter.hunterClass === 'gunner'
+                ? 'cannon'
+                : hunter.hunterClass === 'dark_knight'
+                  ? 'shadow_spear'
+                  : 'meteor',
+            life: 0.42,
+            maxLife: 0.42,
+            radius: 115,
+          })
+          const victims = state.monsters.filter(
+            (m) => m.hp > 0 && dist(m.x, m.y, target!.x, target!.y) <= 135
+          )
+          for (const v of victims) {
+            dealHunterDamage(hunter, v, mult, state, events, `★${sk.name}`)
+          }
+        } else if (canUseSkill2) {
           const sk = classDef.active2
-          hunter.skill2Cooldown = sk.cooldown
-          const mult = sk.basePower + (hunter.skills.active2Level - 1) * sk.perLevel
+          hunter.skill2Cooldown = sk.cooldown * cdrMult
+          const mult = (sk.basePower + (hunter.skills.active2Level - 1) * sk.perLevel) * paragonSkillBoost
 
           if (hunter.hunterClass === 'paladin') {
             hunter.hp = Math.min(stats.maxHp, hunter.hp + Math.round(stats.maxHp * 0.18))
             pushFloatText(state, hunter.x, hunter.y - 20, '성역 치유!', '#4ade80', 1.1)
+          } else if (hunter.hunterClass === 'dark_knight') {
+            hunter.hp = Math.min(stats.maxHp, hunter.hp + Math.round(stats.maxHp * 0.1))
           }
 
           pushProjectile(state, {
@@ -805,10 +950,14 @@ export function tickSimulation(state: GameState, rawDt: number, events?: SimEven
                   ? 'holy'
                   : hunter.hunterClass === 'ranger'
                     ? 'arrow'
-                    : 'slash',
+                    : hunter.hunterClass === 'dark_knight'
+                      ? 'shadow_spear'
+                      : hunter.hunterClass === 'gunner'
+                        ? 'cannon'
+                        : 'slash',
             life: 0.36,
             maxLife: 0.36,
-            radius: sk.isAoe ? 90 : 34,
+            radius: sk.isAoe ? 92 : 34,
           })
 
           if (sk.isAoe) {
@@ -823,8 +972,8 @@ export function tickSimulation(state: GameState, rawDt: number, events?: SimEven
           }
         } else if (canUseSkill1) {
           const sk = classDef.active1
-          hunter.skill1Cooldown = sk.cooldown
-          const mult = sk.basePower + (hunter.skills.active1Level - 1) * sk.perLevel
+          hunter.skill1Cooldown = sk.cooldown * cdrMult
+          const mult = (sk.basePower + (hunter.skills.active1Level - 1) * sk.perLevel) * paragonSkillBoost
 
           pushProjectile(state, {
             x: hunter.x,
@@ -839,7 +988,13 @@ export function tickSimulation(state: GameState, rawDt: number, events?: SimEven
                   ? 'holy'
                   : hunter.hunterClass === 'ranger'
                     ? 'arrow'
-                    : 'slash',
+                    : hunter.hunterClass === 'dark_knight'
+                      ? 'shadow_spear'
+                      : hunter.hunterClass === 'gunner'
+                        ? branchSpec?.gunStyle === 'sniper'
+                          ? 'sniper'
+                          : 'bullet'
+                        : 'slash',
             life: 0.3,
             maxLife: 0.3,
             radius: sk.isAoe ? 75 : 28,
@@ -856,23 +1011,64 @@ export function tickSimulation(state: GameState, rawDt: number, events?: SimEven
             dealHunterDamage(hunter, target, mult, state, events, sk.name)
           }
         } else {
-          // Normal attack
+          // Normal Attack (with Gunner 3-gun mechanics!)
+          const gunStyle = hunter.hunterClass === 'gunner' ? branchSpec?.gunStyle : undefined
+          const projKind: ProjectileEntity['kind'] =
+            hunter.hunterClass === 'ranger'
+              ? 'arrow'
+              : hunter.hunterClass === 'sorcerer'
+                ? 'fireball'
+                : hunter.hunterClass === 'dark_knight'
+                  ? 'shadow_spear'
+                  : hunter.hunterClass === 'gunner'
+                    ? gunStyle === 'sniper'
+                      ? 'sniper'
+                      : gunStyle === 'cannon'
+                        ? 'cannon'
+                        : 'bullet'
+                    : 'slash'
+
           pushProjectile(state, {
             x: hunter.x,
             y: hunter.y,
             targetX: target.x,
             targetY: target.y,
-            color: classDef.accentColor,
-            kind:
-              hunter.hunterClass === 'ranger'
-                ? 'arrow'
-                : hunter.hunterClass === 'sorcerer'
-                  ? 'fireball'
-                  : 'slash',
-            life: 0.2,
-            maxLife: 0.2,
+            color: gunStyle === 'sniper' ? '#ef4444' : classDef.accentColor,
+            kind: projKind,
+            life: gunStyle === 'cannon' ? 0.28 : 0.2,
+            maxLife: gunStyle === 'cannon' ? 0.28 : 0.2,
+            radius: gunStyle === 'cannon' ? 68 : undefined,
           })
-          dealHunterDamage(hunter, target, 1.0, state, events)
+
+          if (branchSpec?.splashRadius && gunStyle === 'cannon') {
+            // Heavy Gunner / Siege Cannon AoE basic attack splash!
+            const victims = state.monsters.filter(
+              (m) => m.hp > 0 && dist(m.x, m.y, target!.x, target!.y) <= branchSpec.splashRadius!
+            )
+            for (const v of victims) {
+              dealHunterDamage(hunter, v, v.id === target.id ? 1.0 : 0.72, state, events)
+            }
+          } else {
+            dealHunterDamage(hunter, target, 1.0, state, events)
+            // Desperado / Gun-Kata Master double-shot passive!
+            if (
+              branchSpec?.extraShotChance &&
+              target.hp > 0 &&
+              Math.random() < branchSpec.extraShotChance
+            ) {
+              pushProjectile(state, {
+                x: hunter.x + 6,
+                y: hunter.y - 4,
+                targetX: target.x,
+                targetY: target.y,
+                color: '#fde047',
+                kind: 'bullet',
+                life: 0.18,
+                maxLife: 0.18,
+              })
+              dealHunterDamage(hunter, target, 0.75, state, events)
+            }
+          }
         }
       }
     }
@@ -885,7 +1081,6 @@ export function tickSimulation(state: GameState, rawDt: number, events?: SimEven
     if (mob.hitFlash > 0) mob.hitFlash -= dt
     if (mob.attackCooldown > 0) mob.attackCooldown -= dt
 
-    // Find nearest fighting hunter in range
     let nearest: Hunter | undefined
     let bestD = mob.isBoss ? 290 : 195
     for (const h of state.hunters) {
@@ -907,19 +1102,27 @@ export function tickSimulation(state: GameState, rawDt: number, events?: SimEven
         if (Math.random() < hStats.evaChance) {
           pushFloatText(state, nearest.x, nearest.y, 'MISS', '#94a3b8', 0.85)
         } else {
-          const dmg = Math.max(
+          const baseTaken = Math.max(
             1,
             Math.round(mob.atk * (0.9 + Math.random() * 0.2) - hStats.def * 0.55)
           )
+          const dmg = Math.max(1, Math.round(baseTaken * (1 - hStats.dmgReduction)))
           nearest.hp -= dmg
           pushFloatText(state, nearest.x, nearest.y, `-${dmg}`, '#f87171', 0.85)
 
           if (nearest.hp <= 0) {
-            nearest.hp = 0
-            nearest.aiState = 'dead'
-            const sanctLvl = Math.max(1, state.buildings.sanctuary.level)
-            nearest.reviveTimer = Math.max(2.5, 10 - (sanctLvl - 1) * 0.7)
-            pushFloatText(state, nearest.x, nearest.y - 10, '전투 불능!', '#ef4444', 1.15)
+            // 20-Reincarnation Undying Will (불사의 의지): cheat death once per 90s!
+            if (nearest.reincarnations >= 20 && nearest.undyingCooldown <= 0) {
+              nearest.hp = Math.round(hStats.maxHp * 0.3)
+              nearest.undyingCooldown = 90
+              pushFloatText(state, nearest.x, nearest.y - 16, '★ 불사의 의지!', '#fde047', 1.25)
+            } else {
+              nearest.hp = 0
+              nearest.aiState = 'dead'
+              const sanctLvl = Math.max(1, state.buildings.sanctuary.level)
+              nearest.reviveTimer = Math.max(2.5, 10 - (sanctLvl - 1) * 0.7)
+              pushFloatText(state, nearest.x, nearest.y - 10, '전투 불능!', '#ef4444', 1.15)
+            }
           }
         }
       }
@@ -928,7 +1131,6 @@ export function tickSimulation(state: GameState, rawDt: number, events?: SimEven
     }
   }
 
-  // Update visual projectiles & floating texts
   for (const p of state.projectiles) p.life -= dt
   state.projectiles = state.projectiles.filter((p) => p.life > 0)
 

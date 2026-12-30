@@ -17,11 +17,13 @@ import {
   SKIN_COLORS,
   STAT_GRADE_META,
   TRAIT_MAP,
+  getInfiniteReincBonusPct,
+  getMaxHunterLevel,
 } from '../data/hunters'
 import { WAITING_GATE_POS } from '../data/world'
 import type {
   ComputedHunterStats,
-  EquipBonusStat,
+  EquipBonusStatValue,
   EquipSlot,
   EquipmentItem,
   GameState,
@@ -41,7 +43,7 @@ export function nextUid(prefix: string): string {
 }
 
 export function getXpToNext(level: number, reincarnations: number): number {
-  const reincMult = 1 + reincarnations * 0.45
+  const reincMult = 1 + Math.min(5, reincarnations) * 0.45 + Math.max(0, reincarnations - 5) * 0.16
   return Math.floor(45 * Math.pow(level, 1.52) * reincMult)
 }
 
@@ -100,7 +102,6 @@ export function createHunter(
   }
 
   if (scrollType === 'legendary') {
-    // Guarantee at least Heroic (12+ points)
     const keys: (keyof StatGrades)[] = ['atk', 'def', 'hp', 'atkSpd', 'crit', 'eva']
     while (calculateHunterRank(grades).points < 13) {
       const k = keys[Math.floor(Math.random() * keys.length)]
@@ -110,7 +111,6 @@ export function createHunter(
 
   const { rank } = calculateHunterRank(grades)
 
-  // Trait roll (better scrolls have lower chance of flaw)
   let traitPool = HUNTER_TRAITS
   if (scrollType === 'legendary' || options?.forceLegendary) {
     traitPool = HUNTER_TRAITS.filter((t) => t.tier === 'legendary' || t.tier === 'good')
@@ -159,6 +159,8 @@ export function createHunter(
     attackCooldown: 0,
     skill1Cooldown: 2,
     skill2Cooldown: 4,
+    transcendCooldown: 6,
+    undyingCooldown: 0,
     animPhase: Math.random() * Math.PI * 2,
     attackSwingTimer: 0,
     bag: {},
@@ -167,6 +169,15 @@ export function createHunter(
       active1Level: 1,
       active2Level: 0,
       passiveLevel: 1,
+      transcendLevel: 0,
+    },
+    paragon: {
+      atkNode: 0,
+      hpNode: 0,
+      critDmgNode: 0,
+      dmgRedNode: 0,
+      skillMod1: 0,
+      skillMod2: 0,
     },
     kills: 0,
     totalDamage: 0,
@@ -196,31 +207,52 @@ export function getItemPowerScore(item: EquipmentItem): number {
 }
 
 export function computeHunterStats(hunter: Hunter, state: GameState): ComputedHunterStats {
-  const classDef = HUNTER_CLASSES[hunter.hunterClass]
+  const classDef = HUNTER_CLASSES[hunter.hunterClass] ?? HUNTER_CLASSES.berserker
   const trait = TRAIT_MAP[hunter.traitId] ?? HUNTER_TRAITS[0]
   const rankMult = HUNTER_RANK_META[hunter.rank].bonusMult
-
-  const lvlScale = 1 + (hunter.level - 1) * 0.115
-  const reincMult = Math.pow(1.68, hunter.reincarnations)
-
-  let advAtk = 1
-  let advDef = 1
-  let advSpd = 1
-  let advCrit = 0
-  if (hunter.advancementTier === 2) {
-    advAtk = 1.22
-    advDef = 1.2
-    advSpd = 1.08
-    advCrit = 0.04
-  } else if (hunter.advancementTier === 3) {
-    const branch = hunter.advancementBranch === 'B' ? classDef.tier3B : classDef.tier3A
-    advAtk = 1.22 * branch.atkMult
-    advDef = 1.2 * branch.defMult
-    advSpd = 1.08 * branch.atkSpdMult
-    advCrit = 0.04 + branch.critAdd
+  const paragon = hunter.paragon ?? {
+    atkNode: 0,
+    hpNode: 0,
+    critDmgNode: 0,
+    dmgRedNode: 0,
+    skillMod1: 0,
+    skillMod2: 0,
   }
 
-  // Base attributes
+  const lvlScale = 1 + (hunter.level - 1) * 0.115
+  // 1..5 reincarnations: original strong base multiplier; 6+: moderate additive long-term mastery!
+  const baseReincMult = Math.pow(1.68, Math.min(5, hunter.reincarnations))
+  const infReincMult = 1 + getInfiniteReincBonusPct(hunter.reincarnations) / 100
+  const reincMult = baseReincMult * infReincMult
+
+  // 2nd / 3rd / 4th Paragon Branch Multipliers
+  let advAtk = 1
+  let advDef = 1
+  let advHp = 1
+  let advSpd = 1
+  let advCrit = 0
+  let advCritDmg = 0
+  let dmgReduction = 0
+  let armorPen = 0
+  let bossDmgMult = 1.0
+  let attackRange = classDef.range
+
+  if (hunter.advancementTier >= 2) {
+    const branchKey = hunter.advancementBranch ?? 'A'
+    const spec = classDef.branches[branchKey] ?? classDef.branches.A
+    const tierFactor = hunter.advancementTier === 2 ? 0.55 : hunter.advancementTier === 3 ? 1.0 : 1.18
+    advAtk = 1 + (spec.atkMult - 1) * tierFactor
+    advDef = 1 + (spec.defMult - 1) * tierFactor
+    advHp = 1 + (spec.hpMult - 1) * tierFactor
+    advSpd = 1 + (spec.atkSpdMult - 1) * tierFactor
+    advCrit = spec.critAdd * tierFactor
+    advCritDmg = spec.critDmgAdd * tierFactor
+    dmgReduction += spec.dmgRedAdd * tierFactor
+    armorPen += spec.armorPenAdd * tierFactor
+    bossDmgMult += spec.bossDmgAdd * tierFactor
+    if (spec.rangeOverride) attackRange = spec.rangeOverride
+  }
+
   let atk =
     classDef.baseAtk *
     lvlScale *
@@ -245,6 +277,7 @@ export function computeHunterStats(hunter: Hunter, state: GameState): ComputedHu
     reincMult *
     STAT_GRADE_META[hunter.grades.hp].mult *
     rankMult *
+    advHp *
     (trait.hpMult ?? 1)
 
   let atkSpd =
@@ -259,16 +292,31 @@ export function computeHunterStats(hunter: Hunter, state: GameState): ComputedHu
     advCrit +
     (trait.critAdd ?? 0)
 
-  let critDmg = 1.65
+  let critDmg = 1.65 + advCritDmg
   let evaChance =
     classDef.baseEva +
     STAT_GRADE_META[hunter.grades.eva].flatAdd +
     (trait.evaAdd ?? 0)
-
   let lifesteal = trait.lifestealAdd ?? 0
-  let bossDmgMult = 1.0
+  let cdr = 0
 
-  // Passive skill bonus
+  // Infinite Reincarnation Milestones (Moderate Utility & Polish!)
+  if (hunter.reincarnations >= 5) {
+    critDmg += 0.1
+  }
+  if (hunter.reincarnations >= 15) {
+    cdr += 0.08
+  }
+  if (hunter.reincarnations >= 20) {
+    critChance += 0.05
+  }
+  if (hunter.reincarnations >= 30) {
+    const stacks = Math.floor((hunter.reincarnations - 20) / 10)
+    armorPen += Math.min(0.2, stacks * 0.02)
+    bossDmgMult += stacks * 0.03
+  }
+
+  // Class Passive
   const pLvl = hunter.skills.passiveLevel
   if (pLvl > 0) {
     const pVal = classDef.passive.baseBonus + (pLvl - 1) * classDef.passive.perLevel
@@ -281,18 +329,52 @@ export function computeHunterStats(hunter: Hunter, state: GameState): ComputedHu
       evaChance += pVal * 0.7
     } else if (hunter.hunterClass === 'sorcerer') {
       atk *= 1 + pVal
+    } else if (hunter.hunterClass === 'dark_knight') {
+      dmgReduction += pVal
+      atk *= 1 + pVal * 0.9
+    } else if (hunter.hunterClass === 'gunner') {
+      critDmg += pVal * 2.2
+      armorPen += pVal
     }
+  }
+
+  // 4th Stage Paragon Skill-Tree Nodes
+  let atkPct = paragon.atkNode * 0.045
+  let defPct = 0
+  let hpPct = paragon.hpNode * 0.05
+  let atkSpdPct = 0
+  critDmg += paragon.critDmgNode * 0.04
+  dmgReduction += paragon.dmgRedNode * 0.015
+
+  if (paragon.skillMod2 > 0) {
+    if (hunter.hunterClass === 'berserker') {
+      lifesteal += paragon.skillMod2 * 0.02
+      atkPct += paragon.skillMod2 * 0.04
+    } else if (hunter.hunterClass === 'paladin') {
+      dmgReduction += paragon.skillMod2 * 0.02
+      hpPct += paragon.skillMod2 * 0.05
+    } else if (hunter.hunterClass === 'ranger') {
+      armorPen += paragon.skillMod2 * 0.03
+      atkSpdPct += paragon.skillMod2 * 0.03
+    } else if (hunter.hunterClass === 'sorcerer') {
+      dmgReduction += paragon.skillMod2 * 0.02
+      critDmg += paragon.skillMod2 * 0.08
+    } else if (hunter.hunterClass === 'dark_knight') {
+      dmgReduction += paragon.skillMod2 * 0.025
+      lifesteal += paragon.skillMod2 * 0.015
+    } else if (hunter.hunterClass === 'gunner') {
+      atkSpdPct += paragon.skillMod2 * 0.035
+      critDmg += paragon.skillMod2 * 0.07
+    }
+  }
+  if (hunter.hunterClass === 'gunner' && paragon.skillMod1 > 0) {
+    armorPen += paragon.skillMod1 * 0.03
   }
 
   // Equipment stats & percentage bonuses
   let eqAtkFlat = 0
   let eqDefFlat = 0
   let eqHpFlat = 0
-  let atkPct = 0
-  let defPct = 0
-  let hpPct = 0
-  let atkSpdPct = 0
-
   const equipped = getEquippedItems(hunter, state)
   for (const item of equipped) {
     const enhMult = 1 + item.enhanceLevel * 0.14 + Math.max(0, item.enhanceLevel - 10) * 0.08
@@ -333,27 +415,38 @@ export function computeHunterStats(hunter: Hunter, state: GameState): ComputedHu
     }
   }
 
-  // Town Sanctuary blessing & Colosseum league buff
+  // Town Sanctuary blessing, Colosseum league buff, Guild buff, and Dark Soul Mastery
   const sanctLvl = state.buildings.sanctuary?.level ?? 1
   const sanctMult = 1 + (sanctLvl - 1) * 0.05
   const coloBuff = (COLOSSEUM_TIERS[state.colosseum.tierIndex]?.atkBuffPct ?? 0) / 100
+  const guild = state.server?.playerGuildId
+    ? state.server.guilds.find((g) => g.id === state.server.playerGuildId)
+    : undefined
+  const guildAtk = guild ? (4 + guild.level * 2) / 100 : 0
+  const guildDef = guild ? (4 + guild.level * 2) / 100 : 0
+  const soulAtk = (state.soulMastery?.atkLvl ?? 0) * 0.015
+  const soulDefHp = (state.soulMastery?.defHpLvl ?? 0) * 0.015
 
-  atk = (atk + eqAtkFlat) * (1 + atkPct + coloBuff) * sanctMult
-  def = (def + eqDefFlat) * (1 + defPct) * sanctMult
-  maxHp = (maxHp + eqHpFlat) * (1 + hpPct) * sanctMult
-  atkSpd = Math.min(3.8, atkSpd * (1 + atkSpdPct))
-  critChance = Math.min(0.85, critChance)
+  atk = (atk + eqAtkFlat) * (1 + atkPct + coloBuff + guildAtk + soulAtk) * sanctMult
+  def = (def + eqDefFlat) * (1 + defPct + guildDef + soulDefHp) * sanctMult
+  maxHp = (maxHp + eqHpFlat) * (1 + hpPct + soulDefHp) * sanctMult
+
+  const maxSpdCap = hunter.reincarnations >= 20 ? 4.6 : hunter.reincarnations >= 10 ? 4.3 : 3.9
+  atkSpd = Math.min(maxSpdCap, atkSpd * (1 + atkSpdPct))
+  critChance = Math.min(0.88, critChance)
   evaChance = Math.min(0.6, evaChance)
-  lifesteal = Math.min(0.38, lifesteal)
+  lifesteal = Math.min(0.4, lifesteal)
+  dmgReduction = Math.min(0.65, dmgReduction)
+  armorPen = Math.min(0.55, armorPen)
+  cdr = Math.min(0.35, cdr)
 
-  // Mood/Satiety slight performance penalty if starving
   const moodPenalty = hunter.mood < 15 || hunter.satiety < 15 ? 0.85 : 1.0
   atk *= moodPenalty
 
   const moveSpd = classDef.moveSpd * (trait.moveSpdMult ?? 1)
   const combatPower = Math.round(
-    atk * atkSpd * (1 + critChance * (critDmg - 1)) * 3.8 +
-      def * 3.2 +
+    atk * atkSpd * (1 + critChance * (critDmg - 1)) * (1 + armorPen * 0.5) * 3.8 +
+      def * (1 + dmgReduction) * 3.2 +
       maxHp * 0.35
   )
 
@@ -366,9 +459,14 @@ export function computeHunterStats(hunter: Hunter, state: GameState): ComputedHu
     critDmg,
     evaChance,
     lifesteal,
+    dmgReduction,
+    armorPen,
+    cdr,
     bossDmgMult,
+    attackRange,
     moveSpd,
     combatPower,
+    maxLevel: getMaxHunterLevel(hunter.reincarnations),
   }
 }
 
@@ -376,20 +474,20 @@ export function craftEquipment(
   slot: EquipSlot,
   tierIndex: number,
   forgeLevel: number,
-  targetClass?: HunterClass
+  targetClass?: HunterClass,
+  forcedMinRarity?: ItemRarity
 ): EquipmentItem {
   const diff = DIFFICULTIES[tierIndex] ?? DIFFICULTIES[0]
   const slotDef = EQUIP_SLOTS[slot]
 
-  // Higher forge level shifts weights toward Superior/Heroic/Legendary/Ancient
   const f = forgeLevel - 1
   const rarityWeights: Record<ItemRarity, number> = {
-    normal: Math.max(8, 38 - f * 3),
-    rare: Math.max(16, 32 - f * 1.2),
-    superior: 18 + f * 1.4,
-    heroic: 9 + f * 1.6,
-    legendary: 3 + f * 1.1,
-    ancient: tierIndex >= 3 ? 0.8 + f * 0.45 : 0.2 + f * 0.15,
+    normal: forcedMinRarity ? 0 : Math.max(8, 38 - f * 3),
+    rare: forcedMinRarity ? 0 : Math.max(16, 32 - f * 1.2),
+    superior: forcedMinRarity === 'heroic' ? 0 : 18 + f * 1.4,
+    heroic: forcedMinRarity === 'heroic' ? 58 : 9 + f * 1.6,
+    legendary: forcedMinRarity === 'heroic' ? 32 : 3 + f * 1.1,
+    ancient: forcedMinRarity === 'heroic' ? 10 : tierIndex >= 3 ? 0.8 + f * 0.45 : 0.2 + f * 0.15,
   }
   const rarity = weightedPick(rarityWeights)
   const rMeta = RARITY_META[rarity]
@@ -405,10 +503,9 @@ export function craftEquipment(
   const baseDef = Math.round(slotDef.defWeight * scale)
   const baseHp = Math.round(slotDef.hpWeight * scale)
 
-  // Roll random bonus options
-  const bonusPool = Object.keys(BONUS_STAT_META) as EquipBonusStat['type'][]
-  const pickedTypes = new Set<EquipBonusStat['type']>()
-  const bonuses: EquipBonusStat[] = []
+  const bonusPool = Object.keys(BONUS_STAT_META) as EquipBonusStatValue['type'][]
+  const pickedTypes = new Set<EquipBonusStatValue['type']>()
+  const bonuses: EquipBonusStatValue[] = []
   const rarityRollScale = 0.55 + Math.min(0.55, tierIndex * 0.05) + (rMeta.statMult - 1) * 0.35
 
   for (let i = 0; i < rMeta.bonusCount; i++) {

@@ -1,4 +1,5 @@
 import type {
+  ClassBranch,
   HunterClass,
   HunterRank,
   HunterTrait,
@@ -10,18 +11,40 @@ export interface ClassSkillDef {
   name: string
   description: string
   cooldown: number
-  basePower: number // multiplier or bonus
+  basePower: number
   perLevel: number
   isAoe?: boolean
+}
+
+export interface BranchSpec {
+  branch: ClassBranch
+  tier2Name: string
+  tier3Name: string
+  summary: string
+  atkMult: number
+  defMult: number
+  hpMult: number
+  atkSpdMult: number
+  critAdd: number
+  critDmgAdd: number
+  dmgRedAdd: number
+  armorPenAdd: number
+  bossDmgAdd: number
+  rangeOverride?: number
+  // Unique basic-attack mechanics (especially Gunner 3 guns!)
+  extraShotChance?: number // e.g. Dual Pistols 25% double shot
+  splashRadius?: number // e.g. Heavy Cannon AoE splash on every attack
+  gunStyle?: 'pistol' | 'sniper' | 'cannon'
 }
 
 export interface ClassDefinition {
   id: HunterClass
   name: string
+  weaponLabel: string
   role: string
   color: string
   accentColor: string
-  range: number // attack distance in world units
+  range: number
   baseAtk: number
   baseDef: number
   baseHp: number
@@ -29,46 +52,86 @@ export interface ClassDefinition {
   baseCrit: number
   baseEva: number
   moveSpd: number
-  tier2Name: string
-  tier3A: { name: string; bonusDesc: string; atkMult: number; defMult: number; critAdd: number; atkSpdMult: number }
-  tier3B: { name: string; bonusDesc: string; atkMult: number; defMult: number; critAdd: number; atkSpdMult: number }
+  branches: Record<ClassBranch, BranchSpec>
+  paragonTitle: string
+  paragonMod1Name: string
+  paragonMod1Desc: string
+  paragonMod2Name: string
+  paragonMod2Desc: string
   active1: ClassSkillDef
   active2: ClassSkillDef
   passive: { name: string; description: string; baseBonus: number; perLevel: number }
+  transcendSkill: ClassSkillDef // 10환 해금 초월 액티브!
 }
 
 export const HUNTER_CLASSES: Record<HunterClass, ClassDefinition> = {
   berserker: {
     id: 'berserker',
     name: '버서커',
+    weaponLabel: '대검',
     role: '근접 폭딜 / 광폭화',
     color: '#dc2626',
     accentColor: '#fca5a5',
     range: 46,
     baseAtk: 28,
     baseDef: 11,
-    baseHp: 210,
+    baseHp: 215,
     baseAtkSpd: 1.05,
     baseCrit: 0.12,
     baseEva: 0.06,
     moveSpd: 118,
-    tier2Name: '광전사',
-    tier3A: {
-      name: '파괴자',
-      bonusDesc: '공격력 +35%, 치명타 +10%',
-      atkMult: 1.35,
-      defMult: 1.05,
-      critAdd: 0.1,
-      atkSpdMult: 1.08,
+    branches: {
+      A: {
+        branch: 'A',
+        tier2Name: '듀얼리스트',
+        tier3Name: '버서크 로드',
+        summary: '공속 +28%, 연타 특화',
+        atkMult: 1.24,
+        defMult: 1.06,
+        hpMult: 1.08,
+        atkSpdMult: 1.28,
+        critAdd: 0.06,
+        critDmgAdd: 0.15,
+        dmgRedAdd: 0.03,
+        armorPenAdd: 0.04,
+        bossDmgAdd: 0.05,
+      },
+      B: {
+        branch: 'B',
+        tier2Name: '바바리안',
+        tier3Name: '워로드',
+        summary: '방어/체력 +28%, 받피감 탱딜',
+        atkMult: 1.22,
+        defMult: 1.28,
+        hpMult: 1.28,
+        atkSpdMult: 1.08,
+        critAdd: 0.04,
+        critDmgAdd: 0.1,
+        dmgRedAdd: 0.12,
+        armorPenAdd: 0.03,
+        bossDmgAdd: 0.06,
+      },
+      C: {
+        branch: 'C',
+        tier2Name: '소드세인트',
+        tier3Name: '소드엠퍼러',
+        summary: '공격력 +36%, 방어 관통 검기',
+        atkMult: 1.36,
+        defMult: 1.08,
+        hpMult: 1.1,
+        atkSpdMult: 1.12,
+        critAdd: 0.1,
+        critDmgAdd: 0.22,
+        dmgRedAdd: 0.04,
+        armorPenAdd: 0.16,
+        bossDmgAdd: 0.12,
+      },
     },
-    tier3B: {
-      name: '듀얼리스트',
-      bonusDesc: '공속 +30%, 공격력 +20%',
-      atkMult: 1.2,
-      defMult: 1.1,
-      critAdd: 0.06,
-      atkSpdMult: 1.3,
-    },
+    paragonTitle: '파라곤 파괴신',
+    paragonMod1Name: '사이클론 증폭',
+    paragonMod1Desc: '회전 베기 피해 +14%/Lv',
+    paragonMod2Name: '혈기 보호막',
+    paragonMod2Desc: '흡혈 +2%/Lv & 공격력 +4%/Lv',
     active1: {
       name: '회전 베기',
       description: '주변 몬스터에게 강력한 광역 물리 피해를 입힙니다.',
@@ -78,8 +141,8 @@ export const HUNTER_CLASSES: Record<HunterClass, ClassDefinition> = {
       isAoe: true,
     },
     active2: {
-      name: '분노의 일격',
-      description: '단일 대상에게 치명적인 양손 도끼 내려찍기를 가합니다.',
+      name: '데스 코일',
+      description: '죽음의 검기로 치명적인 일격을 가하고 생명력을 흡수합니다.',
       cooldown: 9.0,
       basePower: 2.7,
       perLevel: 0.3,
@@ -91,41 +154,86 @@ export const HUNTER_CLASSES: Record<HunterClass, ClassDefinition> = {
       baseBonus: 0.04,
       perLevel: 0.015,
     },
+    transcendSkill: {
+      name: '혈광 대격돌',
+      description: '[10환 초월기] 붉은 검기 폭풍으로 주변 모든 적을 초토화합니다.',
+      cooldown: 14,
+      basePower: 3.6,
+      perLevel: 0.45,
+      isAoe: true,
+    },
   },
+
   paladin: {
     id: 'paladin',
     name: '팔라딘',
+    weaponLabel: '전투망치',
     role: '탱커 / 성광 강타',
     color: '#d97706',
     accentColor: '#fde68a',
     range: 44,
-    baseAtk: 20,
+    baseAtk: 21,
     baseDef: 22,
     baseHp: 280,
     baseAtkSpd: 0.92,
     baseCrit: 0.08,
     baseEva: 0.05,
     moveSpd: 108,
-    tier2Name: '성기사',
-    tier3A: {
-      name: '인퀴지터',
-      bonusDesc: '공격력 +30%, 방어력 +20%',
-      atkMult: 1.3,
-      defMult: 1.2,
-      critAdd: 0.08,
-      atkSpdMult: 1.1,
+    branches: {
+      A: {
+        branch: 'A',
+        tier2Name: '인퀴지터',
+        tier3Name: '하이 인퀴지터',
+        summary: '성광 광역 딜러 (공 +32%)',
+        atkMult: 1.32,
+        defMult: 1.18,
+        hpMult: 1.15,
+        atkSpdMult: 1.14,
+        critAdd: 0.08,
+        critDmgAdd: 0.18,
+        dmgRedAdd: 0.06,
+        armorPenAdd: 0.08,
+        bossDmgAdd: 0.1,
+      },
+      B: {
+        branch: 'B',
+        tier2Name: '가디언',
+        tier3Name: '실버가드',
+        summary: '최강 방어·받피감 +16% 정통 탱커',
+        atkMult: 1.14,
+        defMult: 1.44,
+        hpMult: 1.38,
+        atkSpdMult: 1.04,
+        critAdd: 0.03,
+        critDmgAdd: 0.08,
+        dmgRedAdd: 0.16,
+        armorPenAdd: 0.02,
+        bossDmgAdd: 0.04,
+      },
+      C: {
+        branch: 'C',
+        tier2Name: '익스큐셔너',
+        tier3Name: '심판의 처형자',
+        summary: '치명타 +12%, 보스 처형 특화',
+        atkMult: 1.3,
+        defMult: 1.22,
+        hpMult: 1.18,
+        atkSpdMult: 1.1,
+        critAdd: 0.12,
+        critDmgAdd: 0.25,
+        dmgRedAdd: 0.08,
+        armorPenAdd: 0.1,
+        bossDmgAdd: 0.16,
+      },
     },
-    tier3B: {
-      name: '실버가드',
-      bonusDesc: '방어력 +45%, 공격력 +15%',
-      atkMult: 1.15,
-      defMult: 1.45,
-      critAdd: 0.04,
-      atkSpdMult: 1.05,
-    },
+    paragonTitle: '파라곤 대성기사',
+    paragonMod1Name: '심판의 성광',
+    paragonMod1Desc: '심판의 망치 피해 +14%/Lv',
+    paragonMod2Name: '불멸의 축복',
+    paragonMod2Desc: '받피감 +2%/Lv & 최대 HP +5%/Lv',
     active1: {
       name: '심판의 망치',
-      description: '성스러운 빛으로 주변 적들을 내려치고 체력을 소폭 회복합니다.',
+      description: '성스러운 빛으로 주변 적들을 내려칩니다.',
       cooldown: 7.0,
       basePower: 1.75,
       perLevel: 0.2,
@@ -145,10 +253,20 @@ export const HUNTER_CLASSES: Record<HunterClass, ClassDefinition> = {
       baseBonus: 0.12,
       perLevel: 0.045,
     },
+    transcendSkill: {
+      name: '천벌의 성창',
+      description: '[10환 초월기] 하늘에서 성창을 떨어뜨려 광역 심판과 HP 25% 회복을 발동합니다.',
+      cooldown: 14.5,
+      basePower: 3.3,
+      perLevel: 0.42,
+      isAoe: true,
+    },
   },
+
   ranger: {
     id: 'ranger',
     name: '레인저',
+    weaponLabel: '장궁',
     role: '원거리 치명타 / 속사',
     color: '#16a34a',
     accentColor: '#86efac',
@@ -160,23 +278,58 @@ export const HUNTER_CLASSES: Record<HunterClass, ClassDefinition> = {
     baseCrit: 0.18,
     baseEva: 0.14,
     moveSpd: 126,
-    tier2Name: '명사수',
-    tier3A: {
-      name: '스나이퍼',
-      bonusDesc: '공격력 +30%, 치명타 +15%',
-      atkMult: 1.3,
-      defMult: 1.05,
-      critAdd: 0.15,
-      atkSpdMult: 1.12,
+    branches: {
+      A: {
+        branch: 'A',
+        tier2Name: '아케인아처',
+        tier3Name: '스타폴 아처',
+        summary: '방무 화살 & 보스 피해 +18%',
+        atkMult: 1.32,
+        defMult: 1.06,
+        hpMult: 1.08,
+        atkSpdMult: 1.18,
+        critAdd: 0.12,
+        critDmgAdd: 0.25,
+        dmgRedAdd: 0.02,
+        armorPenAdd: 0.14,
+        bossDmgAdd: 0.18,
+      },
+      B: {
+        branch: 'B',
+        tier2Name: '스카우트',
+        tier3Name: '섀도우 스카우트',
+        summary: '화살비 광역 & 공속 +26%',
+        atkMult: 1.24,
+        defMult: 1.08,
+        hpMult: 1.1,
+        atkSpdMult: 1.26,
+        critAdd: 0.1,
+        critDmgAdd: 0.18,
+        dmgRedAdd: 0.03,
+        armorPenAdd: 0.06,
+        bossDmgAdd: 0.08,
+      },
+      C: {
+        branch: 'C',
+        tier2Name: '민스트럴',
+        tier3Name: '성음의 바드',
+        summary: '불사조 화염 & 생존·균형형',
+        atkMult: 1.26,
+        defMult: 1.16,
+        hpMult: 1.2,
+        atkSpdMult: 1.16,
+        critAdd: 0.08,
+        critDmgAdd: 0.2,
+        dmgRedAdd: 0.08,
+        armorPenAdd: 0.06,
+        bossDmgAdd: 0.1,
+      },
     },
-    tier3B: {
-      name: '아케인아처',
-      bonusDesc: '공속 +28%, 공격력 +22%',
-      atkMult: 1.22,
-      defMult: 1.08,
-      critAdd: 0.09,
-      atkSpdMult: 1.28,
-    },
+    paragonTitle: '파라곤 신궁',
+    paragonMod1Name: '치명 화살비',
+    paragonMod1Desc: '화살비 피해 +15%/Lv',
+    paragonMod2Name: '차원의 화살',
+    paragonMod2Desc: '방어 무시 +3%/Lv & 공속 +3%/Lv',
     active1: {
       name: '연속 사격',
       description: '빠르게 3연발 관통 화살을 발사합니다.',
@@ -199,10 +352,20 @@ export const HUNTER_CLASSES: Record<HunterClass, ClassDefinition> = {
       baseBonus: 0.06,
       perLevel: 0.018,
     },
+    transcendSkill: {
+      name: '성운의 유성우',
+      description: '[10환 초월기] 별빛 화살을 광범위하게 쏟아부어 적 진영을 섬멸합니다.',
+      cooldown: 13.5,
+      basePower: 3.45,
+      perLevel: 0.44,
+      isAoe: true,
+    },
   },
+
   sorcerer: {
     id: 'sorcerer',
     name: '소서러',
+    weaponLabel: '지팡이',
     role: '원거리 광역 마법 폭격',
     color: '#2563eb',
     accentColor: '#93c5fd',
@@ -214,23 +377,58 @@ export const HUNTER_CLASSES: Record<HunterClass, ClassDefinition> = {
     baseCrit: 0.14,
     baseEva: 0.09,
     moveSpd: 112,
-    tier2Name: '대마법사',
-    tier3A: {
-      name: '컨저러',
-      bonusDesc: '공격력 +38%, 공속 +12%',
-      atkMult: 1.38,
-      defMult: 1.05,
-      critAdd: 0.08,
-      atkSpdMult: 1.12,
+    branches: {
+      A: {
+        branch: 'A',
+        tier2Name: '컨저러',
+        tier3Name: '아크메이지',
+        summary: '메테오 극딜 (공격력 +38%)',
+        atkMult: 1.38,
+        defMult: 1.04,
+        hpMult: 1.06,
+        atkSpdMult: 1.12,
+        critAdd: 0.09,
+        critDmgAdd: 0.24,
+        dmgRedAdd: 0.02,
+        armorPenAdd: 0.12,
+        bossDmgAdd: 0.12,
+      },
+      B: {
+        branch: 'B',
+        tier2Name: '다크로드',
+        tier3Name: '심연군주',
+        summary: '블리자드 & 저주 탱마법사',
+        atkMult: 1.24,
+        defMult: 1.28,
+        hpMult: 1.26,
+        atkSpdMult: 1.1,
+        critAdd: 0.07,
+        critDmgAdd: 0.16,
+        dmgRedAdd: 0.14,
+        armorPenAdd: 0.08,
+        bossDmgAdd: 0.08,
+      },
+      C: {
+        branch: 'C',
+        tier2Name: '일루셔니스트',
+        tier3Name: '팬텀메이지',
+        summary: '치명타 +14%, 공속 +18% 고속 시전',
+        atkMult: 1.3,
+        defMult: 1.08,
+        hpMult: 1.12,
+        atkSpdMult: 1.18,
+        critAdd: 0.14,
+        critDmgAdd: 0.26,
+        dmgRedAdd: 0.05,
+        armorPenAdd: 0.1,
+        bossDmgAdd: 0.14,
+      },
     },
-    tier3B: {
-      name: '다크로드',
-      bonusDesc: '공격력 +28%, 치명타 +14%',
-      atkMult: 1.28,
-      defMult: 1.12,
-      critAdd: 0.14,
-      atkSpdMult: 1.15,
-    },
+    paragonTitle: '파라곤 대현자',
+    paragonMod1Name: '연쇄 메테오',
+    paragonMod1Desc: '메테오·블리자드 피해 +16%/Lv',
+    paragonMod2Name: '아이스 쉴드',
+    paragonMod2Desc: '받피감 +2%/Lv & 치명타 피해 +8%/Lv',
     active1: {
       name: '블리자드',
       description: '차가운 얼음 폭풍을 소환해 범위 피해를 입힙니다.',
@@ -253,10 +451,231 @@ export const HUNTER_CLASSES: Record<HunterClass, ClassDefinition> = {
       baseBonus: 0.1,
       perLevel: 0.04,
     },
+    transcendSkill: {
+      name: '아케인 노바',
+      description: '[10환 초월기] 화염과 빙결을 융합한 차원 폭발로 모든 적을 소멸시킵니다.',
+      cooldown: 14.5,
+      basePower: 3.7,
+      perLevel: 0.48,
+      isAoe: true,
+    },
+  },
+
+  dark_knight: {
+    id: 'dark_knight',
+    name: '다크나이트',
+    weaponLabel: '암흑창',
+    role: '중근거리 창술 / 받피감 암흑 브루저',
+    color: '#6d28d9',
+    accentColor: '#c4b5fd',
+    range: 68,
+    baseAtk: 26,
+    baseDef: 18,
+    baseHp: 255,
+    baseAtkSpd: 1.0,
+    baseCrit: 0.12,
+    baseEva: 0.07,
+    moveSpd: 116,
+    branches: {
+      A: {
+        branch: 'A',
+        tier2Name: '섀도우 랜서',
+        tier3Name: '데스브링어',
+        summary: '그림자 투창 & 보스 처형(보스피해 +18%)',
+        atkMult: 1.33,
+        defMult: 1.16,
+        hpMult: 1.16,
+        atkSpdMult: 1.14,
+        critAdd: 0.1,
+        critDmgAdd: 0.24,
+        dmgRedAdd: 0.08,
+        armorPenAdd: 0.14,
+        bossDmgAdd: 0.18,
+      },
+      B: {
+        branch: 'B',
+        tier2Name: '그림 나이트',
+        tier3Name: '오버로드',
+        summary: '최강 받피감(+16%) · 솔로 던전 특화 브루저',
+        atkMult: 1.24,
+        defMult: 1.34,
+        hpMult: 1.32,
+        atkSpdMult: 1.08,
+        critAdd: 0.06,
+        critDmgAdd: 0.14,
+        dmgRedAdd: 0.16,
+        armorPenAdd: 0.08,
+        bossDmgAdd: 0.08,
+      },
+      C: {
+        branch: 'C',
+        tier2Name: '드래곤 랜서',
+        tier3Name: '드레드나이트',
+        summary: '용의 숨결 광역 & 균형 화력',
+        atkMult: 1.3,
+        defMult: 1.22,
+        hpMult: 1.22,
+        atkSpdMult: 1.14,
+        critAdd: 0.09,
+        critDmgAdd: 0.2,
+        dmgRedAdd: 0.1,
+        armorPenAdd: 0.1,
+        bossDmgAdd: 0.12,
+      },
+    },
+    paragonTitle: '파라곤 암흑군주',
+    paragonMod1Name: '미스틸테인의 저주',
+    paragonMod1Desc: '그림자 투창/관통 찌르기 피해 +15%/Lv',
+    paragonMod2Name: '그림자 장막',
+    paragonMod2Desc: '받피감 +2.5%/Lv & 흡혈 +1.5%/Lv',
+    active1: {
+      name: '그림자 투창',
+      description: '어둠의 창을 투척해 적을 꿰뚫습니다 (저체력 적에게 추가 피해).',
+      cooldown: 6.0,
+      basePower: 2.0,
+      perLevel: 0.23,
+      isAoe: false,
+    },
+    active2: {
+      name: '관통 찌르기',
+      description: '전방 광역 창격으로 적을 쓸어버리고 체력을 10% 회복합니다.',
+      cooldown: 8.8,
+      basePower: 2.25,
+      perLevel: 0.26,
+      isAoe: true,
+    },
+    passive: {
+      name: '어둠의 갑주',
+      description: '받는 피해를 영구 감소시키고 공격력을 증폭합니다.',
+      baseBonus: 0.07,
+      perLevel: 0.02,
+    },
+    transcendSkill: {
+      name: '저주의 창 미스틸테인',
+      description: '[10환 초월기] 저주받은 거대 창을 소환해 광역 폭발과 방어 관통 피해를 입힙니다.',
+      cooldown: 14.0,
+      basePower: 3.65,
+      perLevel: 0.45,
+      isAoe: true,
+    },
+  },
+
+  gunner: {
+    id: 'gunner',
+    name: '거너',
+    weaponLabel: '총기',
+    role: '화약 총기 / 3대 총기 분기 화력',
+    color: '#0f766e',
+    accentColor: '#5eead4',
+    range: 170,
+    baseAtk: 27,
+    baseDef: 12,
+    baseHp: 185,
+    baseAtkSpd: 1.12,
+    baseCrit: 0.15,
+    baseEva: 0.1,
+    moveSpd: 122,
+    branches: {
+      A: {
+        branch: 'A',
+        tier2Name: '데스페라도',
+        tier3Name: '건카타 마스터',
+        summary: '[쌍권총] 공속 +34% · 평타 25% 추가탄 연사',
+        atkMult: 1.22,
+        defMult: 1.08,
+        hpMult: 1.1,
+        atkSpdMult: 1.34,
+        critAdd: 0.08,
+        critDmgAdd: 0.18,
+        dmgRedAdd: 0.03,
+        armorPenAdd: 0.08,
+        bossDmgAdd: 0.08,
+        rangeOverride: 160,
+        extraShotChance: 0.25,
+        gunStyle: 'pistol',
+      },
+      B: {
+        branch: 'B',
+        tier2Name: '샤프슈터',
+        tier3Name: '데드아이',
+        summary: '[저격소총] 사거리 245 · 극치명타·방무 보스킬러',
+        atkMult: 1.4,
+        defMult: 1.04,
+        hpMult: 1.06,
+        atkSpdMult: 0.96,
+        critAdd: 0.18,
+        critDmgAdd: 0.42,
+        dmgRedAdd: 0.02,
+        armorPenAdd: 0.22,
+        bossDmgAdd: 0.22,
+        rangeOverride: 245,
+        gunStyle: 'sniper',
+      },
+      C: {
+        branch: 'C',
+        tier2Name: '헤비거너',
+        tier3Name: '시즈 캐논',
+        summary: '[중화기/산탄] 방/체 +24% · 모든 평타 광역 폭발!',
+        atkMult: 1.3,
+        defMult: 1.24,
+        hpMult: 1.24,
+        atkSpdMult: 0.98,
+        critAdd: 0.06,
+        critDmgAdd: 0.18,
+        dmgRedAdd: 0.1,
+        armorPenAdd: 0.1,
+        bossDmgAdd: 0.1,
+        rangeOverride: 145,
+        splashRadius: 72,
+        gunStyle: 'cannon',
+      },
+    },
+    paragonTitle: '파라곤 철혈포병',
+    paragonMod1Name: '고폭 철갑탄',
+    paragonMod1Desc: '스킬 피해 +15%/Lv & 방어 무시 +3%/Lv',
+    paragonMod2Name: '전술 재장전',
+    paragonMod2Desc: '공속 +3.5%/Lv & 치명타 피해 +7%/Lv',
+    active1: {
+      name: '속사 난사',
+      description: '목표에게 빠르게 철갑탄을 3연사합니다.',
+      cooldown: 5.8,
+      basePower: 2.1,
+      perLevel: 0.24,
+      isAoe: false,
+    },
+    active2: {
+      name: '클러스터 수류탄',
+      description: '목표 지점에 고폭 수류탄을 투척해 광역 폭발을 일으킵니다.',
+      cooldown: 8.5,
+      basePower: 2.2,
+      perLevel: 0.26,
+      isAoe: true,
+    },
+    passive: {
+      name: '화약 개조',
+      description: '치명타 피해와 적 방어력 관통을 크게 높입니다.',
+      baseBonus: 0.06,
+      perLevel: 0.02,
+    },
+    transcendSkill: {
+      name: '전탄 개방 : 오비탈 캐논',
+      description: '[10환 초월기] 궤도 폭격과 전탄 사격으로 전장을 초토화합니다.',
+      cooldown: 14.0,
+      basePower: 3.7,
+      perLevel: 0.46,
+      isAoe: true,
+    },
   },
 }
 
-export const HUNTER_CLASS_LIST: HunterClass[] = ['berserker', 'paladin', 'ranger', 'sorcerer']
+export const HUNTER_CLASS_LIST: HunterClass[] = [
+  'berserker',
+  'paladin',
+  'ranger',
+  'sorcerer',
+  'dark_knight',
+  'gunner',
+]
 
 export const STAT_GRADE_META: Record<
   StatGrade,
@@ -438,6 +857,7 @@ export const HUNTER_NAMES = [
   '로한', '프레이야', '하울', '비올라', '아서', '실비아', '제이든', '노아',
   '이그니스', '셀린', '마르커스', '레이븐', '카밀라', '오스카', '헤라', '단테',
   '트리샤', '빅터', '에반', '로즈', '카이저', '유나', '시온', '벨라',
+  '블레이드', '노바', '바렛', '매그넘', '아실', '카론',
 ]
 
 export const HAIR_COLORS = [
@@ -446,3 +866,24 @@ export const HAIR_COLORS = [
 ]
 
 export const SKIN_COLORS = ['#fde6c4', '#f5cfa0', '#e8b482', '#d49a6a']
+
+// Infinite Reincarnation Max Level Formula (Agreed exact rules!)
+// 0..5환: 100
+// 6..10환: +5씩 (105..125)
+// 11..20환: +2씩 (127..145)
+// 21환+: +1씩 (146..∞)
+export function getMaxHunterLevel(reincarnations: number): number {
+  if (reincarnations <= 5) return 100
+  if (reincarnations <= 10) return 100 + (reincarnations - 5) * 5
+  if (reincarnations <= 20) return 125 + (reincarnations - 10) * 2
+  return 145 + (reincarnations - 20)
+}
+
+// Moderate long-term additive bonus after 5th reincarnation (내실형 밸런스)
+export function getInfiniteReincBonusPct(reincarnations: number): number {
+  if (reincarnations <= 5) return 0
+  const t1 = Math.min(5, reincarnations - 5) * 4 // 6..10: +4% each (max +20%)
+  const t2 = Math.min(10, Math.max(0, reincarnations - 10)) * 2 // 11..20: +2% each (max +20%)
+  const t3 = Math.max(0, reincarnations - 20) * 1 // 21+: +1% each
+  return t1 + t2 + t3
+}

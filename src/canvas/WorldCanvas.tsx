@@ -10,6 +10,7 @@ import {
   WAITING_GATE_POS,
   WORLD_HEIGHT,
   WORLD_WIDTH,
+  isZoneUnlocked,
 } from '../data/world'
 import type { BuildingId, GameState, Hunter, MonsterEntity } from '../types/game'
 
@@ -29,7 +30,6 @@ interface TreeProp {
   hue: number
 }
 
-// Deterministic decorative trees & rocks outside town
 const WORLD_PROPS: TreeProp[] = (() => {
   const props: TreeProp[] = []
   let seed = 4219
@@ -37,10 +37,9 @@ const WORLD_PROPS: TreeProp[] = (() => {
     seed = (seed * 16807) % 2147483647
     return (seed - 1) / 2147483646
   }
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < 150; i++) {
     const x = 40 + rand() * (WORLD_WIDTH - 80)
     const y = 40 + rand() * (WORLD_HEIGHT - 80)
-    // Skip inside town square
     if (
       x > TOWN_BOUNDS.x - 45 &&
       x < TOWN_BOUNDS.x + TOWN_BOUNDS.w + 45 &&
@@ -49,18 +48,16 @@ const WORLD_PROPS: TreeProp[] = (() => {
     ) {
       continue
     }
-    // Skip inside boss arena center
     if (
       x > BOSS_ARENA.x - 20 &&
       x < BOSS_ARENA.x + BOSS_ARENA.w + 20 &&
-      y > BOSS_ARENA.y - 20 &&
+      y > BOSS_ARENA.y - 35 &&
       y < BOSS_ARENA.y + BOSS_ARENA.h + 30
     ) {
       continue
     }
-    // Keep hunting zone centers open
     const inZoneCenter = HUNTING_ZONE_LIST.some(
-      (z) => x > z.x + 28 && x < z.x + z.w - 28 && y > z.y + 28 && y < z.y + z.h - 28
+      (z) => x > z.x - 10 && x < z.x + z.w + 10 && y > z.y - 10 && y < z.y + z.h + 10
     )
     if (inZoneCenter) continue
 
@@ -91,13 +88,10 @@ function drawPixelTree(ctx: CanvasRenderingContext2D, t: TreeProp) {
   const leafDark = hue === 0 ? '#1b3522' : hue === 1 ? '#253c20' : '#2d2b22'
   const leafMid = hue === 0 ? '#274d30' : hue === 1 ? '#36582a' : '#403b2a'
   const leafLight = hue === 0 ? '#3b6d43' : hue === 1 ? '#4d7738' : '#574f35'
-  // Shadow
   ctx.fillStyle = 'rgba(0,0,0,0.28)'
   ctx.fillRect(x - size * 0.55, y + 4, size * 1.1, 8)
-  // Trunk
   pxRect(ctx, x - 4, y - 6, 8, 14, '#4a3222')
   pxRect(ctx, x - 2, y - 6, 3, 14, '#634430')
-  // Layered pixel foliage
   pxRect(ctx, x - size * 0.65, y - size * 0.85, size * 1.3, size * 0.72, leafDark)
   pxRect(ctx, x - size * 0.5, y - size * 1.2, size, size * 0.65, leafMid)
   pxRect(ctx, x - size * 0.3, y - size * 1.45, size * 0.6, size * 0.4, leafLight)
@@ -115,12 +109,10 @@ function drawBuilding(
   const { x, y, w, h, roofColor, wallColor, accentColor } = def
   const locked = level <= 0
 
-  // Ground shadow
   ctx.fillStyle = 'rgba(0,0,0,0.34)'
   ctx.fillRect(x + 6, y + h - 8, w, 14)
 
   if (locked) {
-    // Construction site / ruins silhouette
     pxRect(ctx, x, y + 18, w, h - 18, '#3f3832')
     ctx.strokeStyle = '#78716c'
     ctx.lineWidth = 2
@@ -137,30 +129,24 @@ function drawBuilding(
     return
   }
 
-  // Stone foundation
   pxRect(ctx, x - 2, y + h - 12, w + 4, 12, '#57534e')
   pxRect(ctx, x, y + h - 10, w, 8, '#78716c')
 
-  // Main walls
   const wallTop = y + Math.floor(h * 0.36)
   const wallH = h - Math.floor(h * 0.36) - 8
   pxRect(ctx, x + 4, wallTop, w - 8, wallH, wallColor)
 
-  // Timber beams (pixel medieval Tudor style)
   pxRect(ctx, x + 4, wallTop, 5, wallH, '#4a3222')
   pxRect(ctx, x + w - 9, wallTop, 5, wallH, '#4a3222')
   pxRect(ctx, x + 4, wallTop, w - 8, 4, '#4a3222')
 
-  // Pitched pixel roof (stepped tiers)
   const roofH = Math.floor(h * 0.42)
   pxRect(ctx, x - 4, y + roofH - 8, w + 8, 12, '#292524')
   pxRect(ctx, x - 2, y + roofH - 12, w + 4, 14, roofColor)
   pxRect(ctx, x + 6, y + roofH - 22, w - 12, 12, roofColor)
   pxRect(ctx, x + 16, y + roofH - 30, w - 32, 10, roofColor)
-  // Roof highlight pixel ridge
   pxRect(ctx, x + 18, y + roofH - 30, w - 36, 3, accentColor)
 
-  // Door
   const doorW = 18
   const doorH = 22
   const doorX = x + Math.floor(w / 2 - doorW / 2)
@@ -168,14 +154,12 @@ function drawBuilding(
   pxRect(ctx, doorX - 2, doorY - 2, doorW + 4, doorH + 2, '#3b2416')
   pxRect(ctx, doorX, doorY, doorW, doorH, occupiedCount > 0 ? '#f59e0b' : '#6b4226')
 
-  // Windows (glow warmly at night or when occupied)
   const winColor = isNight || occupiedCount > 0 ? '#fef08a' : '#38bdf8'
   pxRect(ctx, x + 14, wallTop + 10, 12, 12, '#3b2416')
   pxRect(ctx, x + 16, wallTop + 12, 8, 8, winColor)
   pxRect(ctx, x + w - 26, wallTop + 10, 12, 12, '#3b2416')
   pxRect(ctx, x + w - 24, wallTop + 12, 8, 8, winColor)
 
-  // Night warm glow halo
   if (isNight) {
     const grad = ctx.createRadialGradient(
       x + w / 2,
@@ -191,7 +175,6 @@ function drawBuilding(
     ctx.fillRect(x - w * 0.4, y - h * 0.3, w * 1.8, h * 1.6)
   }
 
-  // Chimney smoke for forge, restaurant, inn
   if (bId === 'forge' || bId === 'restaurant' || bId === 'inn') {
     pxRect(ctx, x + w - 20, y - 4, 10, 16, '#57534e')
     const puff = (time * 18) % 24
@@ -199,7 +182,6 @@ function drawBuilding(
     ctx.fillRect(x + w - 18 + Math.sin(time * 3) * 3, y - 8 - puff, 8, 8)
   }
 
-  // Pixel Emblem on roof center
   const cx = x + w / 2
   const cy = y + 14
   pxRect(ctx, cx - 10, cy - 8, 20, 16, '#1c1917')
@@ -224,7 +206,6 @@ function drawBuilding(
   }
   ctx.fillText(iconChar[bId], cx, cy + 4)
 
-  // Name & Level Plate
   const plateW = Math.max(76, def.shortName.length * 13 + 32)
   pxRect(ctx, cx - plateW / 2, y + h + 2, plateW, 18, 'rgba(20, 16, 13, 0.88)')
   ctx.strokeStyle = '#785a3a'
@@ -235,7 +216,6 @@ function drawBuilding(
   ctx.font = 'bold 11px "Noto Sans KR", sans-serif'
   ctx.fillText(`${def.shortName} Lv.${level}`, cx, y + h + 15)
 
-  // Occupied green dots
   if (occupiedCount > 0) {
     for (let i = 0; i < Math.min(4, occupiedCount); i++) {
       pxRect(ctx, x + 8 + i * 9, y - 6, 6, 6, '#4ade80')
@@ -246,30 +226,43 @@ function drawBuilding(
 function drawPixelHunter(
   ctx: CanvasRenderingContext2D,
   h: Hunter,
-  isSelected: boolean
+  isSelected: boolean,
+  timeSec: number
 ) {
-  const cls = HUNTER_CLASSES[h.hunterClass]
+  const cls = HUNTER_CLASSES[h.hunterClass] ?? HUNTER_CLASSES.berserker
   const rankMeta = HUNTER_RANK_META[h.rank]
   const bob = h.aiState === 'dead' ? 0 : Math.sin(h.animPhase) * 2
   const x = Math.round(h.x)
   const y = Math.round(h.y)
   const dir = h.facing === 'right' ? 1 : -1
 
-  // Selection ring
+  // Reincarnation / Paragon Aura underneath hunter!
+  if (h.aiState !== 'dead' && (h.reincarnations >= 10 || h.advancementTier >= 4)) {
+    const pulse = 0.65 + Math.sin(timeSec * 4) * 0.25
+    ctx.strokeStyle =
+      h.reincarnations >= 20
+        ? `rgba(244, 63, 94, ${pulse})`
+        : h.advancementTier >= 4
+          ? `rgba(56, 189, 248, ${pulse})`
+          : `rgba(250, 204, 21, ${pulse})`
+    ctx.lineWidth = 2.5
+    ctx.beginPath()
+    ctx.ellipse(x, y + 6, 17, 8, 0, 0, Math.PI * 2)
+    ctx.stroke()
+  }
+
   if (isSelected) {
     ctx.strokeStyle = '#fde047'
     ctx.lineWidth = 2
     ctx.beginPath()
-    ctx.ellipse(x, y + 6, 18, 9, 0, 0, Math.PI * 2)
+    ctx.ellipse(x, y + 6, 20, 10, 0, 0, Math.PI * 2)
     ctx.stroke()
   }
 
-  // Shadow
   ctx.fillStyle = 'rgba(0,0,0,0.38)'
   ctx.fillRect(x - 10, y + 4, 20, 6)
 
   if (h.aiState === 'dead') {
-    // Pixel tombstone
     pxRect(ctx, x - 7, y - 10, 14, 16, '#78716c')
     pxRect(ctx, x - 5, y - 12, 10, 4, '#a8a29e')
     pxRect(ctx, x - 1, y - 7, 2, 8, '#292524')
@@ -286,42 +279,48 @@ function drawPixelHunter(
   pxRect(ctx, x - 5, y - 2 + legSwing * 0.5, 4, 8, '#292524')
   pxRect(ctx, x + 1, y - 2 - legSwing * 0.5, 4, 8, '#292524')
 
-  // Body armor (class colored)
+  // Body armor
   pxRect(ctx, x - 7, y - 14 + bob, 14, 13, cls.color)
   pxRect(ctx, x - 5, y - 12 + bob, 10, 9, cls.accentColor)
-  // Cloak / trim for Tier 2/3
   if (h.advancementTier >= 2) {
-    pxRect(ctx, x - 8 * dir, y - 13 + bob, 3, 12, '#facc15')
+    pxRect(ctx, x - 8 * dir, y - 13 + bob, 3, 12, h.advancementTier >= 4 ? '#38bdf8' : '#facc15')
   }
 
-  // Head
+  // Head & Class Headgear
   pxRect(ctx, x - 6, y - 25 + bob, 12, 11, h.skinColor)
-  // Hair / Helm
   if (h.hunterClass === 'sorcerer') {
-    // Wizard hat
     pxRect(ctx, x - 9, y - 27 + bob, 18, 4, '#1d4ed8')
     pxRect(ctx, x - 6, y - 34 + bob, 12, 7, '#2563eb')
     pxRect(ctx, x - 2, y - 38 + bob, 5, 4, '#60a5fa')
   } else if (h.hunterClass === 'paladin') {
-    // Gold knight helmet
     pxRect(ctx, x - 7, y - 28 + bob, 14, 6, '#facc15')
     pxRect(ctx, x - 2, y - 32 + bob, 4, 4, '#fef08a')
   } else if (h.hunterClass === 'ranger') {
-    // Ranger hood
     pxRect(ctx, x - 7, y - 28 + bob, 14, 6, '#15803d')
     pxRect(ctx, x - 5, y - 30 + bob, 10, 3, '#22c55e')
+  } else if (h.hunterClass === 'dark_knight') {
+    // Dark obsidian horned helm + glowing violet visor
+    pxRect(ctx, x - 7, y - 28 + bob, 14, 8, '#1e1b4b')
+    pxRect(ctx, x - 9, y - 32 + bob, 3, 6, '#a78bfa')
+    pxRect(ctx, x + 6, y - 32 + bob, 3, 6, '#a78bfa')
+    pxRect(ctx, x - 4, y - 22 + bob, 8, 2, '#c084fc')
+  } else if (h.hunterClass === 'gunner') {
+    // Wide-brim gunslinger hat + goggles
+    pxRect(ctx, x - 10, y - 27 + bob, 20, 3, '#292524')
+    pxRect(ctx, x - 6, y - 32 + bob, 12, 5, '#0f766e')
+    pxRect(ctx, x - 5, y - 28 + bob, 10, 2, '#facc15')
   } else {
-    // Berserker hair + horned headband
     pxRect(ctx, x - 7, y - 28 + bob, 14, 5, h.hairColor)
     pxRect(ctx, x - 9, y - 31 + bob, 3, 4, '#e7e5e4')
     pxRect(ctx, x + 6, y - 31 + bob, 3, 4, '#e7e5e4')
   }
 
-  // Eyes
-  const eyeX = dir > 0 ? x + 1 : x - 4
-  pxRect(ctx, eyeX, y - 20 + bob, 2, 2, '#1c1917')
+  if (h.hunterClass !== 'dark_knight') {
+    const eyeX = dir > 0 ? x + 1 : x - 4
+    pxRect(ctx, eyeX, y - 20 + bob, 2, 2, '#1c1917')
+  }
 
-  // Weapon (animated swing)
+  // Weapon (including Dark Knight Spear & Gunner 3 Gun Types!)
   const swingOffset = h.attackSwingTimer > 0 ? dir * 8 : 0
   const wx = x + dir * 9 + swingOffset
   const wy = y - 14 + bob
@@ -331,11 +330,30 @@ function drawPixelHunter(
   } else if (h.hunterClass === 'paladin') {
     pxRect(ctx, wx - 1, wy - 6, 3, 14, '#78350f')
     pxRect(ctx, wx - 4, wy - 10, 9, 6, '#fbbf24')
-    // Shield on opposite arm
     pxRect(ctx, x - dir * 9 - 3, wy - 2, 6, 10, '#facc15')
   } else if (h.hunterClass === 'ranger') {
     pxRect(ctx, wx - 1, wy - 8, 3, 16, '#a16207')
     pxRect(ctx, wx + dir * 2, wy - 6, 1, 12, '#e7e5e4')
+  } else if (h.hunterClass === 'dark_knight') {
+    // Long shadow spear/lance
+    pxRect(ctx, wx - 1, wy - 14, 3, 26, '#312e81')
+    pxRect(ctx, wx - 3, wy - 18, 7, 6, '#c084fc')
+  } else if (h.hunterClass === 'gunner') {
+    const branch = h.advancementTier >= 2 ? h.advancementBranch : 'A'
+    if (branch === 'B') {
+      // Sniper Rifle (long sleek barrel + red scope)
+      pxRect(ctx, x + dir * 4, wy + 1, dir * 18, 3, '#334155')
+      pxRect(ctx, x + dir * 8, wy - 2, dir * 6, 2, '#ef4444')
+    } else if (branch === 'C') {
+      // Heavy Cannon / Launcher on shoulder
+      pxRect(ctx, x - dir * 2, wy - 5, dir * 16, 7, '#44403c')
+      pxRect(ctx, x + dir * 11, wy - 6, 4, 9, '#f97316')
+    } else {
+      // Dual Pistols (both hands!)
+      pxRect(ctx, x + dir * 7, wy + 1, dir * 7, 3, '#e2e8f0')
+      pxRect(ctx, x + dir * 7, wy + 3, 2, 4, '#78350f')
+      pxRect(ctx, x - dir * 11, wy + 2, dir * 6, 3, '#cbd5e1')
+    }
   } else {
     pxRect(ctx, wx - 1, wy - 10, 3, 18, '#78350f')
     pxRect(ctx, wx - 3, wy - 14, 7, 6, '#38bdf8')
@@ -346,15 +364,17 @@ function drawPixelHunter(
   pxRect(ctx, x - 14, y - 41, 28, 4, '#1c1917')
   pxRect(ctx, x - 13, y - 40, Math.round(26 * hpRatio), 2, hpRatio > 0.35 ? '#4ade80' : '#ef4444')
 
-  // Name + Level tag
   ctx.font = 'bold 10px "Noto Sans KR", sans-serif'
   ctx.textAlign = 'center'
+  const label =
+    h.reincarnations > 0
+      ? `${h.name} ${h.reincarnations}환 Lv.${h.level}`
+      : `${h.name} Lv.${h.level}`
   ctx.fillStyle = 'rgba(0,0,0,0.75)'
-  ctx.fillText(`${h.name} Lv.${h.level}`, x + 1, y - 45)
+  ctx.fillText(label, x + 1, y - 45)
   ctx.fillStyle = rankMeta.color
-  ctx.fillText(`${h.name} Lv.${h.level}`, x, y - 46)
+  ctx.fillText(label, x, y - 46)
 
-  // State thought bubble icon
   let bubble: string | null = null
   if (h.aiState === 'using_building' || h.aiState === 'moving_to_building') {
     if (h.targetBuilding === 'infirmary') bubble = '❤️'
@@ -367,7 +387,7 @@ function drawPixelHunter(
   }
   if (bubble) {
     ctx.font = '12px sans-serif'
-    ctx.fillText(bubble, x + 15, y - 30)
+    ctx.fillText(bubble, x + 16, y - 30)
   }
 }
 
@@ -379,9 +399,16 @@ function drawPixelMonster(ctx: CanvasRenderingContext2D, m: MonsterEntity) {
   const fill = m.hitFlash > 0 ? '#ffffff' : m.color
   const acc = m.hitFlash > 0 ? '#fef08a' : m.accentColor
 
-  // Shadow
   ctx.fillStyle = 'rgba(0,0,0,0.4)'
   ctx.fillRect(x - 12 * s, y + 4 * s, 24 * s, 7 * s)
+
+  if (m.isElite) {
+    ctx.strokeStyle = 'rgba(250, 204, 21, 0.55)'
+    ctx.lineWidth = 2
+    ctx.beginPath()
+    ctx.ellipse(x, y + 5, 22, 10, 0, 0, Math.PI * 2)
+    ctx.stroke()
+  }
 
   if (m.spriteType === 'slime') {
     pxRect(ctx, x - 11 * s, y - 10 * s + bob, 22 * s, 14 * s, fill)
@@ -389,22 +416,17 @@ function drawPixelMonster(ctx: CanvasRenderingContext2D, m: MonsterEntity) {
     pxRect(ctx, x - 5 * s, y - 8 * s + bob, 3 * s, 3 * s, '#1c1917')
     pxRect(ctx, x + 2 * s, y - 8 * s + bob, 3 * s, 3 * s, '#1c1917')
   } else if (m.isBoss) {
-    // Giant Boss Aura
     ctx.strokeStyle = 'rgba(239, 68, 68, 0.55)'
     ctx.lineWidth = 3
     ctx.beginPath()
     ctx.ellipse(x, y + 6, 36, 16, 0, 0, Math.PI * 2)
     ctx.stroke()
 
-    // Giant Body
     pxRect(ctx, x - 18 * s, y - 28 * s + bob, 36 * s, 30 * s, fill)
-    // Horns / Crown / Wings
     pxRect(ctx, x - 24 * s, y - 34 * s + bob, 9 * s, 14 * s, acc)
     pxRect(ctx, x + 15 * s, y - 34 * s + bob, 9 * s, 14 * s, acc)
-    // Glowing eyes
     pxRect(ctx, x - 9 * s, y - 21 * s + bob, 5 * s, 4 * s, '#fde047')
     pxRect(ctx, x + 4 * s, y - 21 * s + bob, 5 * s, 4 * s, '#fde047')
-    // Boss weapon
     pxRect(ctx, x + 16 * s, y - 22 * s + bob, 7 * s, 26 * s, '#d6d3d1')
   } else if (m.spriteType === 'golem' || m.spriteType === 'orc') {
     pxRect(ctx, x - 12 * s, y - 22 * s + bob, 24 * s, 24 * s, fill)
@@ -416,15 +438,13 @@ function drawPixelMonster(ctx: CanvasRenderingContext2D, m: MonsterEntity) {
     pxRect(ctx, x + 8 * s, y - 18 * s + bob, 8 * s, 8 * s, acc)
     pxRect(ctx, x + 11 * s, y - 16 * s + bob, 2 * s, 2 * s, '#ef4444')
   } else {
-    // Goblin / Skeleton / Gargoyle / Demon humanoid
     pxRect(ctx, x - 8 * s, y - 18 * s + bob, 16 * s, 18 * s, fill)
     pxRect(ctx, x - 6 * s, y - 25 * s + bob, 12 * s, 9 * s, acc)
     pxRect(ctx, x - 4 * s, y - 22 * s + bob, 2 * s, 2 * s, '#ef4444')
     pxRect(ctx, x + 2 * s, y - 22 * s + bob, 2 * s, 2 * s, '#ef4444')
   }
 
-  // Monster HP bar
-  const barW = m.isBoss ? 76 : 28
+  const barW = m.isBoss ? 76 : m.isElite ? 38 : 28
   const barY = m.isBoss ? y - 38 * s - 12 : y - 28 * s - 6
   const ratio = Math.max(0, Math.min(1, m.hp / Math.max(1, m.maxHp)))
   pxRect(ctx, x - barW / 2, barY, barW, m.isBoss ? 7 : 4, '#1c1917')
@@ -434,7 +454,7 @@ function drawPixelMonster(ctx: CanvasRenderingContext2D, m: MonsterEntity) {
     barY + 1,
     Math.round((barW - 2) * ratio),
     m.isBoss ? 5 : 2,
-    m.isBoss ? '#ef4444' : '#f97316'
+    m.isBoss ? '#ef4444' : m.isElite ? '#facc15' : '#f97316'
   )
 
   if (m.isBoss) {
@@ -454,7 +474,7 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
   onClickWaitingGate,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
-  const cameraRef = useRef({ x: 1000, y: 735, zoom: 0.84 })
+  const cameraRef = useRef({ x: 1060, y: 745, zoom: 0.82 })
   const dragRef = useRef({
     dragging: false,
     moved: false,
@@ -498,7 +518,10 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
       }
       const rect = canvas.getBoundingClientRect()
       const dpr = Math.min(window.devicePixelRatio || 1, 2)
-      if (canvas.width !== Math.round(rect.width * dpr) || canvas.height !== Math.round(rect.height * dpr)) {
+      if (
+        canvas.width !== Math.round(rect.width * dpr) ||
+        canvas.height !== Math.round(rect.height * dpr)
+      ) {
         canvas.width = Math.round(rect.width * dpr)
         canvas.height = Math.round(rect.height * dpr)
       }
@@ -509,7 +532,6 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
       ctx.scale(dpr, dpr)
       ctx.imageSmoothingEnabled = false
 
-      // WASD / Arrow camera pan
       const panSpeed = 9 / cameraRef.current.zoom
       if (keysRef.current['w'] || keysRef.current['arrowup']) cameraRef.current.y -= panSpeed
       if (keysRef.current['s'] || keysRef.current['arrowdown']) cameraRef.current.y += panSpeed
@@ -525,7 +547,6 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
       const state = stateRef.current
       const timeSec = nowMs * 0.001
 
-      // Background dark earth
       ctx.fillStyle = '#1d251b'
       ctx.fillRect(0, 0, vw, vh)
 
@@ -534,42 +555,54 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
       ctx.scale(cam.zoom, cam.zoom)
       ctx.translate(-cam.x, -cam.y)
 
-      // 1. Base grassland tile texture
+      // 1. Base grassland
       pxRect(ctx, 0, 0, WORLD_WIDTH, WORLD_HEIGHT, '#283623')
-      // Subtle grass pixel checker
       ctx.fillStyle = '#2d3d28'
       for (let gx = 0; gx < WORLD_WIDTH; gx += 64) {
         for (let gy = 0; gy < WORLD_HEIGHT; gy += 64) {
-          if (((gx / 64 + gy / 64) & 1) === 0) {
-            ctx.fillRect(gx, gy, 64, 64)
-          }
+          if (((gx / 64 + gy / 64) & 1) === 0) ctx.fillRect(gx, gy, 64, 64)
         }
       }
 
-      // 2. Dirt roads from Town to Zones & Boss Arena
+      // 2. Dirt roads connecting Town to all 5 Zones & Boss Arena
       ctx.fillStyle = '#6b533b'
-      // Horizontal main road
-      ctx.fillRect(360, 650, 1480, 48)
-      // Vertical road from Boss Arena through Town to Waiting Gate
-      ctx.fillRect(974, 240, 52, 900)
-      // Southwest branch to Zone 3
-      ctx.fillRect(380, 910, 160, 42)
-      ctx.fillRect(460, 680, 42, 260)
+      ctx.fillRect(420, 680, 1740, 48) // East-West highway all the way to Zone 5!
+      ctx.fillRect(1034, 240, 52, 920) // North-South main road
+      ctx.fillRect(420, 940, 160, 42) // SW branch to Zone 3
+      ctx.fillRect(500, 710, 42, 260)
+      ctx.fillRect(1560, 940, 120, 42) // SE branch to Zone 4
+      ctx.fillRect(1580, 710, 42, 260)
 
-      // 3. Hunting Zones Ground Patches
+      // 3. All 5 Hunting Zones (Zones 4 & 5 show locked seal before Torment!)
       const diff = DIFFICULTIES[state.difficultyIndex] ?? DIFFICULTIES[0]
       for (const z of HUNTING_ZONE_LIST) {
-        pxRect(ctx, z.x, z.y, z.w, z.h, z.groundColor)
-        ctx.strokeStyle = z.borderColor
-        ctx.lineWidth = 4
+        const unlocked = isZoneUnlocked(z.id, state.difficultyIndex)
+        pxRect(ctx, z.x, z.y, z.w, z.h, unlocked ? z.groundColor : '#1f1c1c')
+        ctx.strokeStyle = unlocked ? z.borderColor : '#57534e'
+        ctx.lineWidth = unlocked ? 4 : 2
+        if (!unlocked) ctx.setLineDash([8, 6])
         ctx.strokeRect(z.x, z.y, z.w, z.h)
+        ctx.setLineDash([])
 
-        // Zone banner label
-        pxRect(ctx, z.x + 12, z.y + 10, 225, 24, 'rgba(15, 12, 10, 0.82)')
-        ctx.fillStyle = diff.color
+        pxRect(ctx, z.x + 10, z.y + 10, z.w - 20, 26, 'rgba(15, 12, 10, 0.86)')
+        ctx.fillStyle = unlocked ? diff.color : '#a8a29e'
         ctx.font = 'bold 12px "Noto Sans KR", sans-serif'
         ctx.textAlign = 'left'
-        ctx.fillText(`${z.name} [${diff.zoneMonsters[z.index].name}]`, z.x + 20, z.y + 27)
+        ctx.fillText(
+          unlocked ? `${z.name} [${z.specialtyTag}]` : `🔒 ${z.name} (고행 해금)`,
+          z.x + 18,
+          z.y + 27
+        )
+
+        if (!unlocked) {
+          ctx.fillStyle = '#a8a29e'
+          ctx.font = 'bold 13px "Noto Sans KR", sans-serif'
+          ctx.textAlign = 'center'
+          ctx.fillText('고행(Torment) 난이도 진입 시 개방', z.x + z.w / 2, z.y + z.h / 2)
+          ctx.fillStyle = '#fde68a'
+          ctx.font = '11px "Noto Sans KR", sans-serif'
+          ctx.fillText(z.specialtyTag, z.x + z.w / 2, z.y + z.h / 2 + 20)
+        }
       }
 
       // 4. Boss Arena (North)
@@ -577,17 +610,16 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
       ctx.strokeStyle = state.bossRaidActive ? '#ef4444' : '#7f1d1d'
       ctx.lineWidth = state.bossRaidActive ? 5 : 3
       ctx.strokeRect(BOSS_ARENA.x, BOSS_ARENA.y, BOSS_ARENA.w, BOSS_ARENA.h)
-      // Ritual circle in Boss Arena
       ctx.strokeStyle = state.bossRaidActive ? '#f97316' : '#57282c'
       ctx.lineWidth = 2
       ctx.beginPath()
       ctx.ellipse(BOSS_ARENA.spawnX, BOSS_ARENA.spawnY, 85, 42, 0, 0, Math.PI * 2)
       ctx.stroke()
-      // Boss Arena Header Plate above arena border (never overlaps boss HP bar)
-      pxRect(ctx, BOSS_ARENA.spawnX - 140, BOSS_ARENA.y - 26, 280, 22, 'rgba(28, 12, 14, 0.9)')
+
+      pxRect(ctx, BOSS_ARENA.spawnX - 150, BOSS_ARENA.y - 26, 300, 22, 'rgba(28, 12, 14, 0.9)')
       ctx.strokeStyle = state.bossRaidActive ? '#f87171' : '#7f1d1d'
       ctx.lineWidth = 1.5
-      ctx.strokeRect(BOSS_ARENA.spawnX - 140, BOSS_ARENA.y - 26, 280, 22)
+      ctx.strokeRect(BOSS_ARENA.spawnX - 150, BOSS_ARENA.y - 26, 300, 22)
       ctx.fillStyle = '#fca5a5'
       ctx.font = 'bold 12px "Noto Sans KR", sans-serif'
       ctx.textAlign = 'center'
@@ -597,16 +629,14 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         BOSS_ARENA.y - 11
       )
 
-      // 5. Town Cobblestone Plaza & Wooden Palisade Wall
+      // 5. Town Plaza
       pxRect(ctx, TOWN_BOUNDS.x, TOWN_BOUNDS.y, TOWN_BOUNDS.w, TOWN_BOUNDS.h, '#52473b')
-      // Inner cobblestones
       ctx.fillStyle = '#5e5245'
       for (let cx = TOWN_BOUNDS.x + 12; cx < TOWN_BOUNDS.x + TOWN_BOUNDS.w - 12; cx += 32) {
         for (let cy = TOWN_BOUNDS.y + 12; cy < TOWN_BOUNDS.y + TOWN_BOUNDS.h - 12; cy += 32) {
           if (((cx + cy) & 32) === 0) ctx.fillRect(cx, cy, 26, 26)
         }
       }
-      // Town wall border
       ctx.strokeStyle = '#3b281c'
       ctx.lineWidth = 8
       ctx.strokeRect(TOWN_BOUNDS.x, TOWN_BOUNDS.y, TOWN_BOUNDS.w, TOWN_BOUNDS.h)
@@ -614,11 +644,11 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
       ctx.lineWidth = 3
       ctx.strokeRect(TOWN_BOUNDS.x, TOWN_BOUNDS.y, TOWN_BOUNDS.w, TOWN_BOUNDS.h)
 
-      // Waiting Gate Plaza (South of Town)
-      pxRect(ctx, WAITING_GATE_POS.x - 105, WAITING_GATE_POS.y - 26, 210, 62, '#493c31')
+      // Waiting Gate
+      pxRect(ctx, WAITING_GATE_POS.x - 110, WAITING_GATE_POS.y - 26, 220, 62, '#493c31')
       ctx.strokeStyle = '#d97706'
       ctx.lineWidth = 2
-      ctx.strokeRect(WAITING_GATE_POS.x - 105, WAITING_GATE_POS.y - 26, 210, 62)
+      ctx.strokeRect(WAITING_GATE_POS.x - 110, WAITING_GATE_POS.y - 26, 220, 62)
       ctx.fillStyle = '#fde68a'
       ctx.font = 'bold 11px "Noto Sans KR", sans-serif'
       ctx.textAlign = 'center'
@@ -628,49 +658,39 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         WAITING_GATE_POS.y + 28
       )
 
-      // Draw tiny waiting hunter silhouettes at gate
       state.waitingHunters.slice(0, 5).forEach((w, idx) => {
         const wx = WAITING_GATE_POS.x - 68 + idx * 34
         const wy = WAITING_GATE_POS.y + 4
-        const cls = HUNTER_CLASSES[w.hunter.hunterClass]
+        const cls = HUNTER_CLASSES[w.hunter.hunterClass] ?? HUNTER_CLASSES.berserker
         pxRect(ctx, wx - 5, wy - 12, 10, 12, cls.color)
         pxRect(ctx, wx - 4, wy - 20, 8, 8, w.hunter.skinColor)
         pxRect(ctx, wx - 5, wy - 22, 10, 3, HUNTER_RANK_META[w.hunter.rank].color)
       })
 
-      // 6. Decorative trees
-      for (const tree of WORLD_PROPS) {
-        drawPixelTree(ctx, tree)
-      }
+      for (const tree of WORLD_PROPS) drawPixelTree(ctx, tree)
 
-      // 7. Determine day/night state
       const nightFactor = Math.max(0, Math.sin(state.dayTime * Math.PI * 2 - Math.PI * 0.5) * -1)
       const isNight = nightFactor > 0.35
 
-      // 8. Draw Buildings
       for (const b of BUILDING_LIST) {
         const bs = state.buildings[b.id]
         drawBuilding(ctx, b.id, bs.level, bs.occupiedBy.length, timeSec, isNight)
       }
 
-      // 9. Y-sorted Entities (Monsters + Hunters)
       const renderables: { y: number; draw: () => void }[] = []
       for (const m of state.monsters) {
-        renderables.push({
-          y: m.y,
-          draw: () => drawPixelMonster(ctx, m),
-        })
+        renderables.push({ y: m.y, draw: () => drawPixelMonster(ctx, m) })
       }
       for (const h of state.hunters) {
         renderables.push({
           y: h.y,
-          draw: () => drawPixelHunter(ctx, h, h.id === selectedHunterId),
+          draw: () => drawPixelHunter(ctx, h, h.id === selectedHunterId, timeSec),
         })
       }
       renderables.sort((a, b) => a.y - b.y)
       for (const r of renderables) r.draw()
 
-      // 10. Combat Projectiles & Skill VFX
+      // 10. Projectiles & Gun/Spear/Magic VFX
       for (const p of state.projectiles) {
         const t = 1 - p.life / p.maxLife
         const cx = p.x + (p.targetX - p.x) * t
@@ -681,6 +701,36 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
           ctx.beginPath()
           ctx.arc(p.targetX, p.targetY - 10, (p.radius ?? 26) * (0.5 + t * 0.6), -0.9, 1.4)
           ctx.stroke()
+        } else if (p.kind === 'sniper') {
+          ctx.strokeStyle = `rgba(239, 68, 68, ${1 - t * 0.85})`
+          ctx.lineWidth = 3
+          ctx.beginPath()
+          ctx.moveTo(p.x, p.y - 12)
+          ctx.lineTo(p.targetX, p.targetY - 10)
+          ctx.stroke()
+          pxRect(ctx, p.targetX - 4, p.targetY - 14, 8, 8, '#fef08a')
+        } else if (p.kind === 'shadow_spear') {
+          ctx.strokeStyle = `rgba(192, 132, 252, ${1 - t * 0.7})`
+          ctx.lineWidth = 3.5
+          ctx.beginPath()
+          ctx.moveTo(cx - (p.targetX - p.x) * 0.16, cy - (p.targetY - p.y) * 0.16 - 10)
+          ctx.lineTo(cx, cy - 10)
+          ctx.stroke()
+        } else if (p.kind === 'bullet') {
+          pxRect(ctx, cx - 3, cy - 11, 6, 3, '#fde047')
+        } else if (p.kind === 'cannon') {
+          if (t < 0.55) {
+            pxRect(ctx, cx - 4, cy - 12, 8, 8, '#f97316')
+          } else {
+            const rad = (p.radius ?? 68) * ((t - 0.5) * 2)
+            ctx.fillStyle = `rgba(249, 115, 22, ${0.42 * (1 - t)})`
+            ctx.beginPath()
+            ctx.arc(p.targetX, p.targetY, Math.max(8, rad), 0, Math.PI * 2)
+            ctx.fill()
+            ctx.strokeStyle = '#fde047'
+            ctx.lineWidth = 2
+            ctx.stroke()
+          }
         } else if (p.kind === 'meteor' || p.kind === 'blizzard' || p.kind === 'holy') {
           const rad = (p.radius ?? 70) * (0.35 + t * 0.75)
           ctx.fillStyle =
@@ -703,7 +753,7 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         }
       }
 
-      // 11. Floating Combat & Economy Numbers
+      // 11. Floating Combat Numbers
       for (const ft of state.floatingTexts) {
         const alpha = Math.min(1, ft.life / (ft.maxLife * 0.45))
         ctx.globalAlpha = alpha
@@ -719,15 +769,14 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
 
       ctx.restore()
 
-      // 12. Subtle Day/Night Atmospheric Tint Overlay (screen-space)
       if (nightFactor > 0.05) {
         ctx.fillStyle = `rgba(12, 22, 48, ${nightFactor * 0.28})`
         ctx.fillRect(0, 0, vw, vh)
       }
 
-      // 13. Crisp Minimap (top-right inside canvas, below HUD)
-      const mmW = 166
-      const mmH = 106
+      // 13. Minimap showing Town + Boss Arena + all 5 Hunting Zones
+      const mmW = 180
+      const mmH = 108
       const mmX = vw - mmW - 14
       const mmY = 74
       ctx.fillStyle = 'rgba(18, 14, 11, 0.88)'
@@ -738,7 +787,6 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
 
       const sx = mmW / WORLD_WIDTH
       const sy = mmH / WORLD_HEIGHT
-      // Town rect on minimap
       ctx.fillStyle = '#786653'
       ctx.fillRect(
         mmX + TOWN_BOUNDS.x * sx,
@@ -746,12 +794,11 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         TOWN_BOUNDS.w * sx,
         TOWN_BOUNDS.h * sy
       )
-      // Zones on minimap
       for (const z of HUNTING_ZONE_LIST) {
-        ctx.fillStyle = z.borderColor
+        const unlocked = isZoneUnlocked(z.id, state.difficultyIndex)
+        ctx.fillStyle = unlocked ? z.borderColor : '#3f3f46'
         ctx.fillRect(mmX + z.x * sx, mmY + z.y * sy, z.w * sx, z.h * sy)
       }
-      // Boss Arena
       ctx.fillStyle = state.bossRaidActive ? '#ef4444' : '#7f1d1d'
       ctx.fillRect(
         mmX + BOSS_ARENA.x * sx,
@@ -759,19 +806,15 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         BOSS_ARENA.w * sx,
         BOSS_ARENA.h * sy
       )
-      // Monsters dots
-      ctx.fillStyle = '#f97316'
       for (const m of state.monsters) {
         const dot = m.isBoss ? 5 : 2
-        ctx.fillStyle = m.isBoss ? '#ef4444' : '#fb923c'
+        ctx.fillStyle = m.isBoss ? '#ef4444' : m.isElite ? '#facc15' : '#fb923c'
         ctx.fillRect(mmX + m.x * sx - dot / 2, mmY + m.y * sy - dot / 2, dot, dot)
       }
-      // Hunters dots
       ctx.fillStyle = '#4ade80'
       for (const h of state.hunters) {
         ctx.fillRect(mmX + h.x * sx - 1.5, mmY + h.y * sy - 1.5, 3, 3)
       }
-      // Viewport frame on minimap
       const vpW = (vw / cam.zoom) * sx
       const vpH = (vh / cam.zoom) * sy
       ctx.strokeStyle = '#fde047'
@@ -793,7 +836,7 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
 
   const screenToWorld = (clientX: number, clientY: number) => {
     const canvas = canvasRef.current
-    if (!canvas) return { wx: 1000, wy: 680, lx: 0, ly: 0, rect: { width: 1, height: 1 } }
+    if (!canvas) return { wx: 1060, wy: 745, lx: 0, ly: 0, rect: { width: 1, height: 1 } }
     const rect = canvas.getBoundingClientRect()
     const lx = clientX - rect.left
     const ly = clientY - rect.top
@@ -805,9 +848,8 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
 
   const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const { lx, ly, rect } = screenToWorld(e.clientX, e.clientY)
-    // Check minimap click
-    const mmW = 166
-    const mmH = 106
+    const mmW = 180
+    const mmH = 108
     const mmX = rect.width - mmW - 14
     const mmY = 74
     if (lx >= mmX && lx <= mmX + mmW && ly >= mmY && ly <= mmY + mmH) {
@@ -843,7 +885,6 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
     const { wx, wy } = screenToWorld(e.clientX, e.clientY)
     const state = stateRef.current
 
-    // 1. Check Hunters first
     for (const h of state.hunters) {
       if (Math.hypot(h.x - wx, h.y - 12 - wy) <= 24) {
         onSelectHunter(h.id)
@@ -851,10 +892,9 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
       }
     }
 
-    // 2. Check Waiting Gate
     if (
-      wx >= WAITING_GATE_POS.x - 105 &&
-      wx <= WAITING_GATE_POS.x + 105 &&
+      wx >= WAITING_GATE_POS.x - 110 &&
+      wx <= WAITING_GATE_POS.x + 110 &&
       wy >= WAITING_GATE_POS.y - 26 &&
       wy <= WAITING_GATE_POS.y + 36
     ) {
@@ -862,7 +902,6 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
       return
     }
 
-    // 3. Check Buildings
     for (const b of BUILDING_LIST) {
       if (wx >= b.x && wx <= b.x + b.w && wy >= b.y && wy <= b.y + b.h + 18) {
         onSelectBuilding(b.id)
@@ -873,7 +912,7 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
 
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
     const delta = e.deltaY > 0 ? -0.08 : 0.08
-    cameraRef.current.zoom = Math.max(0.52, Math.min(1.55, cameraRef.current.zoom + delta))
+    cameraRef.current.zoom = Math.max(0.45, Math.min(1.55, cameraRef.current.zoom + delta))
   }
 
   return (

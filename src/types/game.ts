@@ -1,4 +1,12 @@
-export type HunterClass = 'berserker' | 'paladin' | 'ranger' | 'sorcerer'
+export type HunterClass =
+  | 'berserker'
+  | 'paladin'
+  | 'ranger'
+  | 'sorcerer'
+  | 'dark_knight'
+  | 'gunner'
+
+export type ClassBranch = 'A' | 'B' | 'C'
 
 export type StatGrade = 'normal' | 'blue' | 'orange' | 'purple'
 
@@ -29,7 +37,7 @@ export type BuildingId =
   | 'dungeon_gate'
   | 'colosseum'
 
-export type HuntingZoneId = 'zone_1' | 'zone_2' | 'zone_3'
+export type HuntingZoneId = 'zone_1' | 'zone_2' | 'zone_3' | 'zone_4' | 'zone_5'
 
 export type EquipSlot =
   | 'weapon'
@@ -91,6 +99,9 @@ export interface EquipBonusStat {
     | 'evaChance'
     | 'lifesteal'
     | 'bossDmgPct'
+}
+
+export interface EquipBonusStatValue extends EquipBonusStat {
   value: number
 }
 
@@ -98,15 +109,15 @@ export interface EquipmentItem {
   id: string
   name: string
   slot: EquipSlot
-  tierIndex: number // 0..7 matching DifficultyId index
+  tierIndex: number
   rarity: ItemRarity
-  enhanceLevel: number // 0..20
+  enhanceLevel: number
   baseAtk: number
   baseDef: number
   baseHp: number
-  bonuses: EquipBonusStat[]
+  bonuses: EquipBonusStatValue[]
   allowedClass?: HunterClass | 'all'
-  equippedBy?: string // hunter id
+  equippedBy?: string
   value: number
 }
 
@@ -114,30 +125,40 @@ export interface HunterSkills {
   active1Level: number // 0..10
   active2Level: number // 0..10
   passiveLevel: number // 0..10
+  transcendLevel: number // 10환 초월기 (0..5)
+}
+
+export interface ParagonNodes {
+  atkNode: number // 0..10
+  hpNode: number // 0..10
+  critDmgNode: number // 0..10
+  dmgRedNode: number // 0..10
+  skillMod1: number // 0..5 (class-specific 2nd/3rd skill mod)
+  skillMod2: number // 0..5 (class-specific survival/burst mod)
 }
 
 export interface Hunter {
   id: string
   name: string
   hunterClass: HunterClass
-  advancementTier: 1 | 2 | 3
+  advancementTier: 1 | 2 | 3 | 4 // 4 = Paragon
   advancementName: string
-  advancementBranch?: 'A' | 'B'
+  advancementBranch?: ClassBranch
   rank: HunterRank
   grades: StatGrades
   traitId: string
   level: number
   xp: number
   xpToNext: number
-  reincarnations: number // 0..5
-  gold: number // hunter's own pocket gold
+  reincarnations: number // 0..∞ (5환 이후 무한 환생)
+  gold: number
 
-  // Current needs & vitals (0..100 for needs)
+  // Current needs & vitals
   hp: number
   maxHp: number
-  satiety: number // 만복도
-  mood: number // 기분
-  stamina: number // 기력
+  satiety: number
+  mood: number
+  stamina: number
 
   // World position & AI
   x: number
@@ -151,18 +172,17 @@ export interface Hunter {
   attackCooldown: number
   skill1Cooldown: number
   skill2Cooldown: number
+  transcendCooldown: number
+  undyingCooldown: number // 20환 불사의 의지 내부 쿨
   targetMonsterId?: string
   animPhase: number
   attackSwingTimer: number
 
-  // Inventory loot waiting to sell at Trading Post
   bag: Record<string, number>
-
-  // Equipped gear (by slot)
   equipment: Partial<Record<EquipSlot, string>>
   skills: HunterSkills
+  paragon: ParagonNodes
 
-  // Stats tracking
   kills: number
   totalDamage: number
   hairColor: string
@@ -189,6 +209,7 @@ export interface MonsterEntity {
   name: string
   zoneId: HuntingZoneId | 'boss_arena'
   isBoss: boolean
+  isElite?: boolean
   x: number
   y: number
   homeX: number
@@ -228,7 +249,18 @@ export interface ProjectileEntity {
   targetX: number
   targetY: number
   color: string
-  kind: 'arrow' | 'fireball' | 'meteor' | 'holy' | 'slash' | 'blizzard'
+  kind:
+    | 'arrow'
+    | 'fireball'
+    | 'meteor'
+    | 'holy'
+    | 'slash'
+    | 'blizzard'
+    | 'bullet'
+    | 'sniper'
+    | 'cannon'
+    | 'shotgun'
+    | 'shadow_spear'
   life: number
   maxLife: number
   radius?: number
@@ -245,9 +277,69 @@ export interface FloatingText {
   scale?: number
 }
 
-export interface QuestProgress {
+export interface SoulMastery {
+  atkLvl: number // +1.5% per level
+  defHpLvl: number // +1.5% per level
+  xpLvl: number // +3% per level
+  goldLvl: number // +3% per level
+  dropLvl: number // +2% per level
+}
+
+// 1,000 AI Players Server Ecosystem
+export type AiArchetype = 'whale' | 'hardcore' | 'casual' | 'newbie'
+
+export interface AiPlayerRecord {
   id: string
-  claimed: boolean
+  name: string
+  townName: string
+  guildId: string | null
+  archetype: AiArchetype
+  difficultyIndex: number
+  townPower: number
+  dungeonFloor: number
+  colosseumRating: number
+  worldBossScore: number
+  aceClass: HunterClass
+  aceReinc: number
+  growthRate: number
+  raidContrib: number
+}
+
+export interface AiGuildRecord {
+  id: string
+  name: string
+  tag: string
+  color: string
+  level: number
+  xp: number
+  leaderName: string
+  isPlayerGuild: boolean
+  raidStage: number
+  raidBossHp: number
+  raidBossMaxHp: number
+  playerRaidDamage: number
+  totalRaidClears: number
+}
+
+export interface ServerFeedMessage {
+  id: string
+  timeDay: number
+  channel: 'server' | 'guild'
+  text: string
+}
+
+export interface ServerEcosystemState {
+  initialized: boolean
+  players: AiPlayerRecord[] // 1,000 AI Town Chiefs
+  guilds: AiGuildRecord[] // ~40 Guilds
+  playerGuildId: string | null
+  guildCheckInDay: number
+  worldBossSeason: number
+  playerWorldBossBest: number
+  worldBossRewardClaimedSeason: number
+  worldBossLog: string[]
+  guildRaidLog: string[]
+  feed: ServerFeedMessage[]
 }
 
 export interface DungeonRecord {
@@ -258,7 +350,7 @@ export interface DungeonRecord {
 }
 
 export interface ColosseumRecord {
-  tierIndex: number // 0: Bronze .. 6: Challenger
+  tierIndex: number
   rating: number
   wins: number
   losses: number
@@ -281,41 +373,45 @@ export interface TownStats {
 export interface GameState {
   version: number
   townName: string
-  difficultyIndex: number // 0..7
-  highestDifficultyUnlocked: number // 0..7
-  dayTime: number // 0..1 day-night cycle
+  difficultyIndex: number
+  highestDifficultyUnlocked: number
+  dayTime: number
   dayCount: number
 
   // Currencies & Resources
   townGold: number
   gems: number
   enhanceStones: number
-  blessingStones: number // protects enhance downgrade
+  blessingStones: number
   bossHorns: number
-  bossHornFragments: number // 10 fragments = 1 horn
+  bossHornFragments: number
   traitPotions: number
+  darkSouls: number // 어둠의 영혼 (무한 환생 & 심연의 틈 내실 재화)
+  paragonSeals: number // 파라곤 인장 (4차 파라곤 스킬 개조 재화)
+  soulMastery: SoulMastery
   scrolls: Record<ScrollType, number>
   materials: Record<string, number>
 
-  // Core world entities
+  // World entities
   buildings: Record<BuildingId, BuildingState>
   hunters: Hunter[]
   waitingHunters: WaitingHunter[]
   monsters: MonsterEntity[]
   equipmentInventory: EquipmentItem[]
 
-  // Live visual entities (not saved)
+  // Live VFX
   projectiles: ProjectileEntity[]
   floatingTexts: FloatingText[]
 
-  // Active Raid state
+  // Boss Raid
   activeBossId: string | null
   bossRaidActive: boolean
   bossDefeatedAtDifficulty: number[]
 
-  // Modes & progression
+  // Modes & 1,000-AI Server
   dungeon: DungeonRecord
   colosseum: ColosseumRecord
+  server: ServerEcosystemState
   questsClaimed: Record<string, boolean>
   repeatableClaimCount: Record<string, number>
   stats: TownStats
@@ -332,12 +428,17 @@ export interface ComputedHunterStats {
   atk: number
   def: number
   maxHp: number
-  atkSpd: number // attacks per second
-  critChance: number // 0..0.85
-  critDmg: number // multiplier e.g. 1.75
-  evaChance: number // 0..0.6
-  lifesteal: number // 0..0.35
+  atkSpd: number
+  critChance: number
+  critDmg: number
+  evaChance: number
+  lifesteal: number
+  dmgReduction: number // 0..0.65 받피감
+  armorPen: number // 0..0.55 방어력 무시
+  cdr: number // 0..0.35 쿨타임 감소
   bossDmgMult: number
+  attackRange: number
   moveSpd: number
   combatPower: number
+  maxLevel: number
 }

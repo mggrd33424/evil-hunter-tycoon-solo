@@ -6,6 +6,7 @@ import {
   FastForward,
   Flame,
   Gem,
+  Globe,
   Hammer,
   Moon,
   Pause,
@@ -25,13 +26,14 @@ import { sfx } from './audio/sfx'
 import { WorldCanvas } from './canvas/WorldCanvas'
 import { DungeonColosseumModal } from './components/DungeonColosseumModal'
 import { ForgeModal } from './components/ForgeModal'
+import { GuildServerModal } from './components/GuildServerModal'
 import { HuntBossModal } from './components/HuntBossModal'
 import { HuntersModal } from './components/HuntersModal'
 import { QuestSettingsModal } from './components/QuestSettingsModal'
 import { RecruitModal } from './components/RecruitModal'
 import { TownModal } from './components/TownModal'
 import { DIFFICULTIES, MAIN_QUESTS } from './data/combat'
-import { HUNTER_CLASSES, HUNTER_RANK_META } from './data/hunters'
+import { HUNTER_RANK_META } from './data/hunters'
 import { BOSS_ARENA, BUILDINGS, getMaxHunterCapacity } from './data/world'
 import {
   advanceHunterClass,
@@ -58,7 +60,20 @@ import {
   unequipItemAction,
   upgradeBuilding,
   upgradeHunterSkill,
+  upgradeParagonNode,
+  upgradeSoulMastery,
 } from './engine/actions'
+import {
+  attackGuildRaidAction,
+  challengeWorldBossAction,
+  claimWorldBossSeasonRewardAction,
+  createPlayerGuildAction,
+  getPlayerGuild,
+  guildCheckInAction,
+  joinGuildAction,
+  leaveGuildAction,
+  recruitAiToPlayerGuildAction,
+} from './engine/aiServer'
 import { computeHunterStats } from './engine/hunterFactory'
 import { createInitialGameState, tickSimulation } from './engine/simulation'
 import {
@@ -79,7 +94,9 @@ type ModalKind =
   | 'hunt'
   | 'dungeon'
   | 'colosseum'
+  | 'guild'
   | 'quests'
+  | 'souls'
   | 'settings'
 
 interface ToastMsg {
@@ -107,10 +124,9 @@ export function App() {
     setToasts((prev) => [...prev.slice(-3), { id, text, isError }])
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id))
-    }, 2800)
+    }, 3000)
   }, [])
 
-  // Load saved game on boot
   useEffect(() => {
     loadSavedGame().then((saved) => {
       stateRef.current = saved
@@ -120,7 +136,6 @@ export function App() {
     })
   }, [forceUi])
 
-  // Real-time Simulation Loop & Throttled UI Sync & Auto-Save
   useEffect(() => {
     if (!loaded) return
     let rafId = 0
@@ -144,7 +159,7 @@ export function App() {
       tickSimulation(stateRef.current, dt, simEvents)
 
       uiSyncAccum += dt
-      if (uiSyncAccum >= 0.22) {
+      if (uiSyncAccum >= 0.25) {
         uiSyncAccum = 0
         forceUi()
       }
@@ -188,6 +203,7 @@ export function App() {
   const curDiff = DIFFICULTIES[state.difficultyIndex] ?? DIFFICULTIES[0]
   const maxHunters = getMaxHunterCapacity(state.buildings.town_hall.level)
   const isNight = Math.sin(state.dayTime * Math.PI * 2 - Math.PI * 0.5) * -1 > 0.35
+  const playerGuild = getPlayerGuild(state)
 
   const activeBoss = state.activeBossId
     ? state.monsters.find((m) => m.id === state.activeBossId)
@@ -221,7 +237,6 @@ export function App() {
 
   return (
     <main className="app-shell">
-      {/* Live 2D Pixel-Art Town & Hunting Grounds World Canvas */}
       <WorldCanvas
         stateRef={stateRef}
         selectedHunterId={selectedHunterId}
@@ -231,7 +246,7 @@ export function App() {
         onClickWaitingGate={() => setActiveModal('recruit')}
       />
 
-      {/* Top Resource & Controls HUD */}
+      {/* Top HUD */}
       <header className="top-hud wood-box">
         <div className="hud-group">
           <div className="town-badge">
@@ -239,7 +254,7 @@ export function App() {
             <button
               className="diff-pill"
               style={{ color: curDiff.color }}
-              title="클릭하여 난이도 승급 확인"
+              title="클릭하여 5대 사냥터 & 난이도 승급 확인"
               onClick={() => setActiveModal('hunt')}
             >
               {curDiff.name}
@@ -253,7 +268,7 @@ export function App() {
           <span className="res-chip" title="마을 골드">
             <Coins size={13} color="#facc15" /> {Math.floor(state.townGold).toLocaleString()}
           </span>
-          <span className="res-chip" title="보석 (초대장·성격 변경)">
+          <span className="res-chip" title="보석">
             <Gem size={13} color="#38bdf8" /> {state.gems.toLocaleString()}
           </span>
           <span className="res-chip" title="강화석">
@@ -261,8 +276,16 @@ export function App() {
           </span>
           <span
             className="res-chip"
+            style={{ cursor: 'pointer', color: '#c4b5fd' }}
+            title="어둠의 영혼 (클릭하여 영혼 내실 강화)"
+            onClick={() => setActiveModal('souls')}
+          >
+            영혼 {state.darkSouls.toLocaleString()}
+          </span>
+          <span
+            className="res-chip"
             style={{ cursor: 'pointer' }}
-            title="필드 보스 뿔피리 (클릭하여 소환)"
+            title="필드 보스 뿔피리"
             onClick={() => setActiveModal('hunt')}
           >
             <Flame size={13} color="#f97316" /> {state.bossHorns}
@@ -278,7 +301,6 @@ export function App() {
             <button
               key={spd}
               className={`icon-btn ${state.gameSpeed === spd ? 'active' : ''}`}
-              title={spd === 0 ? '일시정지' : `${spd}배속`}
               onClick={() => {
                 stateRef.current.gameSpeed = spd
                 forceUi()
@@ -301,8 +323,8 @@ export function App() {
           </button>
           <button
             className="icon-btn"
-            title="마을 중앙으로 카메라 이동"
-            onClick={() => focusCamera(BUILDINGS.town_hall.doorX, 660)}
+            title="마을 중앙"
+            onClick={() => focusCamera(BUILDINGS.town_hall.doorX, 745)}
           >
             중앙
           </button>
@@ -334,12 +356,9 @@ export function App() {
         </div>
       )}
 
-      {/* Left Quick Overlay: Bounty Progress + Selected Hunter Inspector */}
+      {/* Left Quick Overlay */}
       <aside className="left-overlay">
-        <div
-          className="wood-box quest-chip"
-          onClick={() => setActiveModal('quests')}
-        >
+        <div className="wood-box quest-chip" onClick={() => setActiveModal('quests')}>
           <div className="row-between">
             <strong style={{ color: '#fde047', fontSize: 12 }}>
               {repReady ? '★ 현상금 보상 수령 가능!' : '솔로 보석 현상금'}
@@ -352,6 +371,28 @@ export function App() {
           </div>
           <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>
             몬스터 처치 {state.stats.totalKills.toLocaleString()} / {((repClaimed + 1) * 50).toLocaleString()}
+          </div>
+        </div>
+
+        {/* Live 1,000-AI Server Feed Chip */}
+        <div className="wood-box quest-chip" onClick={() => setActiveModal('guild')}>
+          <div className="row-between">
+            <strong style={{ color: '#38bdf8', fontSize: 11 }}>
+              <Globe size={11} style={{ verticalAlign: -1, marginRight: 4 }} />
+              {playerGuild ? `연합 [${playerGuild.name}]` : '1,000명 AI 서버 · 연합 미가입'}
+            </strong>
+          </div>
+          <div
+            className="muted"
+            style={{
+              fontSize: 10,
+              marginTop: 2,
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+            }}
+          >
+            {state.server.feed[0]?.text ?? 'AI 촌장들이 실시간으로 성장 중...'}
           </div>
         </div>
 
@@ -420,17 +461,14 @@ export function App() {
                 </div>
               </div>
             </div>
-            <button
-              className="btn btn-sm btn-gold"
-              onClick={() => setActiveModal('hunters')}
-            >
-              상세 정보 / 장비 / 스킬
+            <button className="btn btn-sm btn-gold" onClick={() => setActiveModal('hunters')}>
+              상세 / 전직 / 파라곤
             </button>
           </div>
         )}
       </aside>
 
-      {/* Bottom Authentic Action Dock */}
+      {/* Bottom Action Dock */}
       <nav className="bottom-dock wood-box" aria-label="게임 관리 메뉴">
         <button
           id="nav-town"
@@ -496,12 +534,21 @@ export function App() {
         </button>
 
         <button
+          id="nav-guild"
+          className={`dock-btn ${activeModal === 'guild' ? 'active' : ''}`}
+          onClick={() => setActiveModal('guild')}
+        >
+          <Globe size={18} color="#38bdf8" />
+          <span>연합/랭킹</span>
+        </button>
+
+        <button
           id="nav-quests"
-          className={`dock-btn ${activeModal === 'quests' ? 'active' : ''}`}
+          className={`dock-btn ${activeModal === 'quests' || activeModal === 'souls' ? 'active' : ''}`}
           onClick={() => setActiveModal('quests')}
         >
           <ScrollText size={18} color="#fde68a" />
-          <span>퀘스트</span>
+          <span>퀘스트/영혼</span>
           {totalQuestBadge > 0 && <span className="dock-badge">{totalQuestBadge}</span>}
         </button>
 
@@ -524,7 +571,7 @@ export function App() {
         ))}
       </div>
 
-      {/* Active Modals */}
+      {/* Modals */}
       {activeModal === 'town' && (
         <TownModal
           state={state}
@@ -540,12 +587,25 @@ export function App() {
           state={state}
           initialHunterId={selectedHunterId}
           onAssignZone={(hid, zid) => runAction(assignHunterZone(stateRef.current, hid, zid))}
-          onEquipItem={(hid, itemId) => runAction(equipItemAction(stateRef.current, hid, itemId), () => sfx.playAnvil(true))}
+          onEquipItem={(hid, itemId) =>
+            runAction(equipItemAction(stateRef.current, hid, itemId), () => sfx.playAnvil(true))
+          }
           onUnequipItem={(hid, slot) => runAction(unequipItemAction(stateRef.current, hid, slot))}
-          onUpgradeSkill={(hid, sk) => runAction(upgradeHunterSkill(stateRef.current, hid, sk), () => sfx.playLevelUp())}
-          onAdvanceClass={(hid, br) => runAction(advanceHunterClass(stateRef.current, hid, br), () => sfx.playBossWin())}
-          onReincarnate={(hid) => runAction(reincarnateHunter(stateRef.current, hid), () => sfx.playBossWin())}
-          onRerollTrait={(hid) => runAction(rerollHunterTrait(stateRef.current, hid), () => sfx.playSummon())}
+          onUpgradeSkill={(hid, sk) =>
+            runAction(upgradeHunterSkill(stateRef.current, hid, sk), () => sfx.playLevelUp())
+          }
+          onAdvanceClass={(hid, br) =>
+            runAction(advanceHunterClass(stateRef.current, hid, br), () => sfx.playBossWin())
+          }
+          onUpgradeParagon={(hid, nk) =>
+            runAction(upgradeParagonNode(stateRef.current, hid, nk), () => sfx.playLevelUp())
+          }
+          onReincarnate={(hid) =>
+            runAction(reincarnateHunter(stateRef.current, hid), () => sfx.playBossWin())
+          }
+          onRerollTrait={(hid) =>
+            runAction(rerollHunterTrait(stateRef.current, hid), () => sfx.playSummon())
+          }
           onBanish={(hid) => {
             runAction(banishHunter(stateRef.current, hid))
             if (selectedHunterId === hid) setSelectedHunterId(null)
@@ -558,10 +618,16 @@ export function App() {
       {activeModal === 'recruit' && (
         <RecruitModal
           state={state}
-          onRecruit={(wid) => runAction(recruitWaitingHunter(stateRef.current, wid), () => sfx.playLevelUp())}
+          onRecruit={(wid) =>
+            runAction(recruitWaitingHunter(stateRef.current, wid), () => sfx.playLevelUp())
+          }
           onDismiss={(wid) => runAction(dismissWaitingHunter(stateRef.current, wid))}
-          onSummon={(st, cnt) => runAction(summonWithScroll(stateRef.current, st, cnt), () => sfx.playSummon())}
-          onBuyScroll={(st, qty) => runAction(buyScrollWithGems(stateRef.current, st, qty), () => sfx.playCoin())}
+          onSummon={(st, cnt) =>
+            runAction(summonWithScroll(stateRef.current, st, cnt), () => sfx.playSummon())
+          }
+          onBuyScroll={(st, qty) =>
+            runAction(buyScrollWithGems(stateRef.current, st, qty), () => sfx.playCoin())
+          }
           onClose={() => setActiveModal(null)}
         />
       )}
@@ -580,7 +646,9 @@ export function App() {
           onEquip={(hid, itemId) =>
             runAction(equipItemAction(stateRef.current, hid, itemId), () => sfx.playCoin())
           }
-          onSell={(itemId) => runAction(sellEquipmentAction(stateRef.current, itemId), () => sfx.playCoin())}
+          onSell={(itemId) =>
+            runAction(sellEquipmentAction(stateRef.current, itemId), () => sfx.playCoin())
+          }
           onToggleAutoEquip={() => {
             stateRef.current.autoEquipBetter = !stateRef.current.autoEquipBetter
             forceUi()
@@ -634,13 +702,47 @@ export function App() {
         />
       )}
 
-      {(activeModal === 'quests' || activeModal === 'settings') && (
+      {activeModal === 'guild' && (
+        <GuildServerModal
+          state={state}
+          onJoinGuild={(gid) => runAction(joinGuildAction(stateRef.current, gid), () => sfx.playLevelUp())}
+          onCreateGuild={(name, tag) =>
+            runAction(createPlayerGuildAction(stateRef.current, name, tag), () => sfx.playBossWin())
+          }
+          onLeaveGuild={() => runAction(leaveGuildAction(stateRef.current))}
+          onRecruitAi={(aiId) =>
+            runAction(recruitAiToPlayerGuildAction(stateRef.current, aiId), () => sfx.playCoin())
+          }
+          onGuildCheckIn={() => runAction(guildCheckInAction(stateRef.current), () => sfx.playCoin())}
+          onAttackGuildRaid={() =>
+            runAction(attackGuildRaidAction(stateRef.current), () => sfx.playBossWin())
+          }
+          onChallengeWorldBoss={() =>
+            runAction(challengeWorldBossAction(stateRef.current), () => sfx.playBossSpawn())
+          }
+          onClaimWorldBossReward={() =>
+            runAction(claimWorldBossSeasonRewardAction(stateRef.current), () => sfx.playBossWin())
+          }
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {(activeModal === 'quests' || activeModal === 'souls' || activeModal === 'settings') && (
         <QuestSettingsModal
           state={state}
           initialTab={activeModal}
-          onClaimQuest={(qid) => runAction(claimQuestAction(stateRef.current, qid), () => sfx.playLevelUp())}
-          onClaimRepeatable={() => runAction(claimRepeatableBounty(stateRef.current), () => sfx.playLevelUp())}
-          onSandbox={(kind) => runAction(sandboxAction(stateRef.current, kind), () => sfx.playSummon())}
+          onClaimQuest={(qid) =>
+            runAction(claimQuestAction(stateRef.current, qid), () => sfx.playLevelUp())
+          }
+          onClaimRepeatable={() =>
+            runAction(claimRepeatableBounty(stateRef.current), () => sfx.playLevelUp())
+          }
+          onUpgradeSoulMastery={(k) =>
+            runAction(upgradeSoulMastery(stateRef.current, k), () => sfx.playLevelUp())
+          }
+          onSandbox={(kind) =>
+            runAction(sandboxAction(stateRef.current, kind), () => sfx.playSummon())
+          }
           onImportSave={(json) => {
             const parsed = parseGameState(json)
             if (!parsed) {
@@ -658,7 +760,7 @@ export function App() {
             saveGameState(stateRef.current)
             setSelectedHunterId(null)
             pushToast('새 마을을 시작했습니다!')
-            focusCamera(BOSS_ARENA.spawnX, 660)
+            focusCamera(BOSS_ARENA.spawnX, 745)
             forceUi()
           }}
           onRenameTown={(name) => {
